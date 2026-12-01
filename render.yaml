@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     rootDir: server
-    buildCommand: npm install --include=dev && npm run prisma:generate && npm run build
+    buildCommand: npm install --include=dev && npm run prisma:generate && npm run build && node -e "require('fs').accessSync('dist/src/index.js')"
     startCommand: npm run prisma:migrate:deploy && npm start
     healthCheckPath: /api/health
     envVars:
