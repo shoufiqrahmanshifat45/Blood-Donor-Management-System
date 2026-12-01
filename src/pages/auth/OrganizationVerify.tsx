@@ -30,8 +30,9 @@ export const OrganizationVerify: React.FC = () => {
 
   // In development mode, auto-fetch code from dev challenge reader
   useEffect(() => {
-    if (challengeId) {
-      fetch(`/api/auth/dev-code/${encodeURIComponent(challengeId)}`)
+    if (import.meta.env.DEV && challengeId) {
+      const apiBase = import.meta.env.VITE_API_BASE_URL || '/api';
+      fetch(`${apiBase}/auth/dev-code/${encodeURIComponent(challengeId)}`)
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
           if (data && data.code) {

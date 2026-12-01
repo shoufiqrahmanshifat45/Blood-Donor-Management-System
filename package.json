@@ -13,6 +13,7 @@
     "build:server": "npm --prefix server run build",
     "prisma:generate": "npm --prefix server run prisma:generate",
     "prisma:migrate": "npm --prefix server run prisma:migrate",
+    "prisma:migrate:deploy": "npm --prefix server run prisma:migrate:deploy",
     "prisma:seed": "npm --prefix server run prisma:seed",
     "prisma:studio": "npm --prefix server run prisma:studio"
   },

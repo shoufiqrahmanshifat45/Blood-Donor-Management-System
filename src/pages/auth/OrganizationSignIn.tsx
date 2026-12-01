@@ -1,16 +1,11 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
-  ShieldAlert,
   Lock,
   Mail,
-  ArrowRight,
   ShieldCheck,
   AlertCircle,
-  Building2,
   KeyRound,
-  Info,
-  Sparkles,
 } from 'lucide-react';
 import { api } from '../../services/api';
 import { useNotification } from '../../context/NotificationContext';
@@ -131,29 +126,6 @@ export const OrganizationSignIn: React.FC = () => {
                   className="w-full pl-10 pr-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/30"
                 />
               </div>
-            </div>
-
-            {/* Developer Super Admin Quick-Fill Helper */}
-            <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="font-bold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                  Developer Super Admin
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEmail('shoufiqrahmanshifat2021@gmail.com');
-                    setPassword('AdminPassword123!');
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-[11px] transition-colors"
-                >
-                  Auto-Fill
-                </button>
-              </div>
-              <p className="text-[11px] text-amber-700/80 dark:text-amber-400/80 mt-1">
-                Shoufiq Rahman Shifat (shoufiqrahmanshifat2021@gmail.com)
-              </p>
             </div>
 
             <button

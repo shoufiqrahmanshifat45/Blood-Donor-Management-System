@@ -6,7 +6,7 @@ declare global {
   var __prisma: PrismaClient | undefined;
 }
 
-// Reuse Prisma instance during development to prevent exhausting connection pool
+// Reuse Prisma instance globally to prevent exhausting connection pool across hot reloads or serverless invocations
 export const prisma =
   global.__prisma ||
   new PrismaClient({
@@ -18,9 +18,7 @@ export const prisma =
     log: env.IS_PRODUCTION ? ['error'] : ['error', 'warn'],
   });
 
-if (!env.IS_PRODUCTION) {
-  global.__prisma = prisma;
-}
+global.__prisma = prisma;
 
 let lastCheckTime = 0;
 let lastCheckStatus = false;

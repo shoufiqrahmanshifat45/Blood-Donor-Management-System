@@ -106,19 +106,21 @@ The initial migration is generated at [`server/prisma/migrations/20261015000000_
 > Never run `prisma migrate reset` or `db push --force-reset` on an active database without permission.
 
 #### Step 1: Configure `.env`
-Create `server/.env` (and/or root `.env`):
+Create `server/.env` (and/or root `.env`). [`server/prisma/schema.prisma`](file:///c:/Users/srshi/OneDrive/Study/Blood%20Donor%20Management%20System/server/prisma/schema.prisma#L8-L12) requires **both** `DATABASE_URL` (pooled runtime connection) and `DIRECT_URL` (direct non-pooled connection for Prisma migrations):
 ```env
-DATABASE_URL="postgresql://YOUR_USER:YOUR_PASSWORD@YOUR_HOST:5432/blood_donor_db?schema=public"
+DATABASE_URL="postgresql://USER:PASSWORD@ep-sample-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require&pgbouncer=true"
+DIRECT_URL="postgresql://USER:PASSWORD@ep-sample.us-east-2.aws.neon.tech/neondb?sslmode=require"
 ```
 
 #### Step 2: Apply Migrations
 ```bash
-# From workspace root:
-npm run prisma:migrate
+# From workspace root (production / CI):
+npm run prisma:migrate:deploy
 
 # Or directly in server directory:
 cd server && npx prisma migrate deploy
 ```
+For local development schema changes only, use `npm run prisma:migrate` (`prisma migrate dev`).
 
 #### Step 3: Run Development Seed Script
 ```bash
@@ -141,6 +143,9 @@ The seeder seeds:
 ---
 
 ## 6. Backup and Restore Procedures
+
+> [!NOTE]
+> **GitHub is a source-code backup, not a PostgreSQL data backup.** Always back up your PostgreSQL database separately using `pg_dump` or Neon database branches/snapshots before schema migrations or major releases.
 
 ### Database Backup (`pg_dump`)
 

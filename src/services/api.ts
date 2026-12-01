@@ -63,7 +63,9 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     const msg = (error as Error).message || '';
     if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
       throw new ApiError(
-        'Unable to reach backend server. Please verify that the Express backend is running on http://localhost:5000 and PostgreSQL is accessible.',
+        import.meta.env.DEV
+          ? 'Unable to reach backend server. Please verify that the Express backend is running on http://localhost:5000 and PostgreSQL is accessible.'
+          : 'Unable to reach the backend API server. It may be waking up or temporarily unavailable—please try again in a moment.',
         503
       );
     }
