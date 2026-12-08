@@ -1,10 +1,12 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import { Menu, Search, Bell, X, Clock, LogIn, Globe, UserCheck } from 'lucide-react';
+import { Menu, Search, Bell, X, Clock, LogIn, Globe, UserCheck, CheckCheck } from 'lucide-react';
 import { useAdminPhoto } from '../../utils/avatarStorage';
 import { ThemeToggle } from '../common/ThemeToggle';
 import { RealTimeClock } from '../common/RealTimeClock';
 import { useAuth } from '../../context/AuthContext';
+import { api } from '../../services/api';
+import { NotificationItem } from '../../types/api';
 
 interface NavbarProps {
   onMenuToggle?: () => void;
@@ -24,7 +26,24 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { photo: adminPhoto } = useAdminPhoto();
   const { user, isAuthenticated } = useAuth();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
   const notifRef = useRef<HTMLDivElement>(null);
+
+  const loadNotifications = useCallback(async () => {
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
+    const res = await api.getNotifications();
+    setNotifications(res.notifications);
+    setUnreadCount(res.unreadCount);
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadNotifications();
+  }, [loadNotifications]);
 
   // Close notifications on outside click
   useEffect(() => {
@@ -35,36 +54,28 @@ export const Navbar: React.FC<NavbarProps> = ({
     };
     if (notificationsOpen) {
       document.addEventListener('mousedown', handleClickOutside);
+      loadNotifications();
     }
     return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, [notificationsOpen]);
+  }, [notificationsOpen, loadNotifications]);
 
-  const recentNotifications = [
-    {
-      id: 1,
-      title: 'Urgent O+ Blood Needed',
-      hospital: 'Dhaka Medical College Hospital',
-      time: '2 hours ago',
-      urgent: true,
-      group: 'O+',
-    },
-    {
-      id: 2,
-      title: 'A- Request Pending Match',
-      hospital: 'Square Hospital',
-      time: '5 hours ago',
-      urgent: false,
-      group: 'A-',
-    },
-    {
-      id: 3,
-      title: 'Donation Drive Scheduled',
-      hospital: 'National Heart Foundation',
-      time: '7 hours ago',
-      urgent: false,
-      group: 'B+',
-    },
-  ];
+  const handleMarkRead = async (id: string) => {
+    try {
+      await api.markNotificationRead(id);
+      await loadNotifications();
+    } catch {
+      // ignore silently
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    try {
+      await api.markAllNotificationsRead();
+      await loadNotifications();
+    } catch {
+      // ignore silently
+    }
+  };
 
   return (
     <header className="notification-bar h-16 bg-white dark:bg-[#0c1527] border-b border-slate-100 dark:border-slate-800/90 px-6 flex items-center justify-between sticky top-0 z-20 transition-colors">
@@ -130,59 +141,88 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={() => setNotificationsOpen(!notificationsOpen)}
             className="notification-bell-btn relative p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-full transition-colors border border-transparent"
             aria-label="Notifications"
-            title="Notifications (3 new)"
+            title={`Notifications (${unreadCount} unread)`}
           >
             <Bell className="w-5 h-5" />
-            <span className="notification-badge absolute top-1.5 right-1.5 w-4 h-4 bg-[#ef4444] text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white dark:border-[#0c1527] shadow-xs">
-              3
-            </span>
+            {unreadCount > 0 && (
+              <span className="notification-badge absolute top-1.5 right-1.5 min-w-4 h-4 px-1 bg-[#ef4444] text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white dark:border-[#0c1527] shadow-xs">
+                {unreadCount > 99 ? '99+' : unreadCount}
+              </span>
+            )}
           </button>
 
           {/* Interactive Notifications Panel */}
           {notificationsOpen && (
-            <div className="notification-panel absolute right-0 mt-2 w-80 sm:w-88 bg-white dark:bg-[#0f172a] rounded-2xl shadow-xl border border-slate-100 dark:border-slate-800 p-3 z-50 animate-in fade-in zoom-in-95">
+            <div className="notification-panel absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-[#0f172a] rounded-2xl shadow-xl border border-slate-100 dark:border-slate-800 p-3 z-50 animate-in fade-in zoom-in-95">
               <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-slate-100 dark:border-slate-800/80 px-1">
                 <div className="flex items-center gap-2">
                   <h4 className="font-bold text-[13px] text-slate-900 dark:text-white">Notifications</h4>
                   <span className="notification-badge px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-red-100 text-red-600 dark:bg-red-950/60 dark:text-red-400">
-                    3 New
+                    {unreadCount} Unread
                   </span>
                 </div>
-                <button
-                  onClick={() => setNotificationsOpen(false)}
-                  className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-md"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-1">
+                  {unreadCount > 0 && (
+                    <button
+                      onClick={handleMarkAllRead}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 rounded-md"
+                    >
+                      <CheckCheck className="w-3 h-3" /> Mark all
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setNotificationsOpen(false)}
+                    className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 rounded-md"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="space-y-2">
-                {recentNotifications.map((notif) => (
-                  <div
-                    key={notif.id}
-                    className="p-2.5 rounded-xl bg-slate-50 dark:bg-[#131d33] hover:bg-slate-100 dark:hover:bg-[#182542] transition-colors flex items-start gap-2.5 cursor-pointer"
-                  >
-                    <span
-                      className={`w-7 h-7 rounded-lg shrink-0 flex items-center justify-center text-[10.5px] font-bold text-white shadow-xs ${
-                        notif.urgent ? 'bg-[#ef4444]' : 'bg-[#2563eb]'
+              <div className="space-y-2 max-h-80 overflow-y-auto">
+                {notifications.length === 0 ? (
+                  <p className="text-center text-xs text-slate-400 py-6">
+                    No notifications recorded yet.
+                  </p>
+                ) : (
+                  notifications.slice(0, 15).map((notif) => (
+                    <button
+                      key={notif.id}
+                      type="button"
+                      onClick={() => {
+                        if (!notif.isRead) handleMarkRead(notif.id);
+                      }}
+                      className={`w-full text-left p-2.5 rounded-xl transition-colors flex items-start gap-2.5 ${
+                        notif.isRead
+                          ? 'bg-slate-50/50 dark:bg-[#131d33]/50 opacity-75'
+                          : 'bg-slate-50 dark:bg-[#131d33] hover:bg-slate-100 dark:hover:bg-[#182542]'
                       }`}
                     >
-                      {notif.group}
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 leading-tight truncate">
-                        {notif.title}
-                      </p>
-                      <p className="text-[10.5px] text-slate-400 dark:text-slate-400 mt-0.5 truncate">
-                        {notif.hospital}
-                      </p>
-                      <div className="flex items-center gap-1 mt-1 text-[9.5px] text-slate-400">
-                        <Clock className="w-3 h-3" />
-                        <span>{notif.time}</span>
+                      <span
+                        className={`w-2 h-2 mt-1.5 rounded-full shrink-0 ${
+                          notif.isRead ? 'bg-slate-300 dark:bg-slate-700' : 'bg-[#ef4444]'
+                        }`}
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-[12px] font-semibold text-slate-800 dark:text-slate-100 leading-tight truncate">
+                          {notif.title}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">
+                          {notif.message}
+                        </p>
+                        <div className="flex items-center justify-between gap-2 mt-1 text-[9.5px] text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3" />
+                            {new Date(notif.createdAt).toLocaleString()}
+                          </span>
+                          {notif.recipientLabel && (
+                            <span className="truncate max-w-[140px]">{notif.recipientLabel}</span>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                ))}
+                    </button>
+                  ))
+                )}
               </div>
             </div>
           )}

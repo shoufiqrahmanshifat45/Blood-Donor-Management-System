@@ -70,9 +70,10 @@ export class DonorsController {
 
   async deleteDonor(req: Request, res: Response, next: NextFunction) {
     try {
-      const result = await donorsService.deleteDonor(req.params.id);
+      const result = await donorsService.deleteDonor(req.params.id, req.user!);
       res.status(200).json({
         success: true,
+        data: result,
         message: result.message,
       });
     } catch (error) {

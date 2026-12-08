@@ -10,9 +10,10 @@ import {
 
 interface StatCardsProps {
   stats: StatMetric[];
+  onCardClick?: (metricId: string) => void;
 }
 
-export const StatCards: React.FC<StatCardsProps> = ({ stats }) => {
+export const StatCards: React.FC<StatCardsProps> = ({ stats, onCardClick }) => {
   const getIcon = (id: string) => {
     switch (id) {
       case 'total-donors':
@@ -54,6 +55,7 @@ export const StatCards: React.FC<StatCardsProps> = ({ stats }) => {
           comparisonText={stat.trendContext}
           icon={getIcon(stat.id)}
           iconBgColor={getBgColor(stat.id)}
+          onClick={onCardClick ? () => onCardClick(stat.id) : undefined}
         />
       ))}
     </div>

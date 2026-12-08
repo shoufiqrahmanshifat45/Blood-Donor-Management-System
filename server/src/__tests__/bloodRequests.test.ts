@@ -61,9 +61,16 @@ describe('Blood Requests Endpoints', () => {
     assert.equal(res.body.data.hospital, 'United Hospital Dhaka');
   });
 
-  test('PATCH /api/blood-requests/:id/status updates request status', async () => {
+  test('PATCH /api/blood-requests/:id/status rejects unauthenticated caller and allows Admin update', async () => {
+    const unauthRes = await request(app)
+      .patch(`/api/blood-requests/${createdRequestId}/status`)
+      .send({ status: 'Fulfilled' });
+    assert.equal(unauthRes.status, 401);
+
+    const adminToken = await getAdminToken();
     const res = await request(app)
       .patch(`/api/blood-requests/${createdRequestId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({
         status: 'Fulfilled',
       });

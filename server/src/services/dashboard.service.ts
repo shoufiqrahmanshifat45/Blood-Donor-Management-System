@@ -1,3 +1,4 @@
+import { Role, DonationStatus, RequestUrgency } from '@prisma/client';
 import { prisma, checkDatabaseConnection } from '../db/prisma.js';
 import {
   DashboardSummaryData,
@@ -16,61 +17,85 @@ export class DashboardService {
       throw new ServiceUnavailableError('Database service unavailable. Cannot load dashboard metrics.');
     }
 
-    const [stocks, requests, requestCount, donorCount, donationCount, bloodGroupGroups, genderGroups, donorRecords] =
-      await Promise.all([
-        prisma.bloodStock.findMany({ orderBy: { bloodGroup: 'asc' } }),
-        prisma.bloodRequest.findMany({ take: 5, orderBy: { createdAt: 'desc' } }),
-        prisma.bloodRequest.count(),
-        prisma.donor.count(),
-        prisma.bloodDonation.count(),
-        prisma.donor.groupBy({
-          by: ['bloodGroup'],
-          _count: { id: true },
-        }),
-        prisma.donor.groupBy({
-          by: ['gender'],
-          _count: { id: true },
-        }),
-        prisma.donor.findMany({
-          select: { createdAt: true },
-          orderBy: { createdAt: 'asc' },
-        }),
-      ]);
+    const activeDonorWhere: any = {
+      isDeleted: false,
+      OR: [
+        { userId: null },
+        { user: { is: { role: { notIn: [Role.ADMIN, Role.SUPER_ADMIN] } } } },
+      ],
+    };
+
+    const [
+      stocks,
+      requests,
+      requestCount,
+      urgentRequestCount,
+      pendingRequestCount,
+      donorCount,
+      donationCount,
+      bloodGroupGroups,
+      genderGroups,
+      donorRecords,
+    ] = await Promise.all([
+      prisma.bloodStock.findMany({ orderBy: { bloodGroup: 'asc' } }),
+      prisma.bloodRequest.findMany({ take: 5, orderBy: { createdAt: 'desc' } }),
+      prisma.bloodRequest.count(),
+      prisma.bloodRequest.count({ where: { urgency: RequestUrgency.URGENT } }),
+      prisma.bloodRequest.count({ where: { urgency: RequestUrgency.PENDING } }),
+      prisma.donor.count({ where: activeDonorWhere }),
+      prisma.bloodDonation.count({ where: { status: DonationStatus.COMPLETED } }),
+      prisma.donor.groupBy({
+        by: ['bloodGroup'],
+        where: activeDonorWhere,
+        _count: { id: true },
+      }),
+      prisma.donor.groupBy({
+        by: ['gender'],
+        where: activeDonorWhere,
+        _count: { id: true },
+      }),
+      prisma.donor.findMany({
+        where: activeDonorWhere,
+        select: { createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
 
     const totalUnits = stocks.reduce((sum, item) => sum + item.availableUnits, 0);
+    const activeRequestsCount = urgentRequestCount + pendingRequestCount;
 
     const stats = [
       {
         id: 'total-donors',
         title: 'Total Donors',
         value: donorCount.toLocaleString(),
-        change: '12%',
+        change: `${donorCount}`,
         isPositive: true,
-        comparisonText: 'active in network',
+        comparisonText: 'active verified donors',
       },
       {
         id: 'total-donations',
         title: 'Total Donations',
         value: donationCount.toLocaleString(),
-        change: '8%',
+        change: `${donationCount}`,
         isPositive: true,
-        comparisonText: 'verified donations',
+        comparisonText: 'completed donations',
       },
       {
         id: 'blood-requests',
         title: 'Blood Requests',
         value: requestCount.toString(),
-        change: '5%',
-        isPositive: false,
-        comparisonText: 'requisitions logged',
+        change: `${activeRequestsCount} active`,
+        isPositive: urgentRequestCount === 0,
+        comparisonText: `${urgentRequestCount} urgent · ${pendingRequestCount} pending`,
       },
       {
         id: 'available-units',
         title: 'Available Units',
         value: totalUnits.toLocaleString(),
-        change: '10%',
-        isPositive: true,
-        comparisonText: 'units across banks',
+        change: `${stocks.length} groups`,
+        isPositive: totalUnits > 0,
+        comparisonText: 'units ready in stock',
       },
     ];
 

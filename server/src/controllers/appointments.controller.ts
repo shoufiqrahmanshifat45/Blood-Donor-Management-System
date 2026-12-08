@@ -6,7 +6,7 @@ const appointmentsService = new AppointmentsService();
 export class AppointmentsController {
   async getAppointments(req: Request, res: Response, next: NextFunction) {
     try {
-      const result = await appointmentsService.getAppointments(req.query as any, req.user);
+      const result = await appointmentsService.getAppointments(req.query as any, req.user!);
       res.status(200).json({
         success: true,
         data: result.appointments,
@@ -19,7 +19,7 @@ export class AppointmentsController {
 
   async getAppointmentById(req: Request, res: Response, next: NextFunction) {
     try {
-      const result = await appointmentsService.getAppointmentById(req.params.id, req.user);
+      const result = await appointmentsService.getAppointmentById(req.params.id, req.user!);
       res.status(200).json({
         success: true,
         data: result,
@@ -42,11 +42,25 @@ export class AppointmentsController {
     }
   }
 
+  async updateAppointment(req: Request, res: Response, next: NextFunction) {
+    try {
+      const updated = await appointmentsService.updateAppointment(req.params.id, req.body);
+      res.status(200).json({
+        success: true,
+        data: updated,
+        message: 'Appointment updated successfully.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async updateAppointmentStatus(req: Request, res: Response, next: NextFunction) {
     try {
       const updated = await appointmentsService.updateAppointmentStatus(
         req.params.id,
-        req.body.status
+        req.body.status,
+        req.user!
       );
       res.status(200).json({
         success: true,

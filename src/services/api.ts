@@ -2,14 +2,20 @@ import {
   DashboardSummaryData,
   SearchDonorsQuery,
   CreateDonorDto,
+  UpdateDonorDto,
   BloodStockItem,
   BloodRequestItem,
   CreateBloodRequestDto,
   CreateAppointmentDto,
   AppointmentItem,
+  AppointmentStatus,
   ApiResponse,
   DonationItem,
   CreateDonationDto,
+  UpdateDonationDto,
+  NotificationItem,
+  ReportExportQuery,
+  ReportExportData,
   BdDivision,
   BdDistrict,
   BdUpazila,
@@ -78,6 +84,47 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
   }
 }
 
+async function requestFull<T>(endpoint: string, options: RequestInit = {}): Promise<ApiResponse<T> & { meta?: any }> {
+  const url = `${BASE_URL}${endpoint}`;
+  const token = typeof window !== 'undefined' ? localStorage.getItem('bdms_token') : null;
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(options.headers || {}),
+  };
+
+  try {
+    const response = await fetch(url, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => ({}));
+      const message =
+        errorBody.error ||
+        errorBody.message ||
+        `HTTP error ${response.status}: ${response.statusText}`;
+      throw new ApiError(message, response.status, errorBody.details);
+    }
+
+    return await response.json();
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    const msg = (error as Error).message || '';
+    if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+      throw new ApiError(
+        import.meta.env.DEV
+          ? 'Unable to reach backend server. Please verify that the Express backend is running and PostgreSQL is accessible.'
+          : 'Unable to reach the backend API server. Please try again in a moment.',
+        503
+      );
+    }
+    throw new ApiError(msg, 500);
+  }
+}
+
 export const api = {
   /**
    * Check PostgreSQL database connection and server health
@@ -106,23 +153,22 @@ export const api = {
     if (query.bloodGroup && query.bloodGroup !== 'ALL') params.append('bloodGroup', query.bloodGroup);
     if (query.district && query.district !== 'ALL') params.append('district', query.district);
     if (query.thana && query.thana !== 'ALL') params.append('thana', query.thana);
+    if (query.status && (query.status as string) !== 'ALL') params.append('status', query.status);
+    if (query.isAvailable !== undefined && query.isAvailable !== 'ALL') {
+      params.append('isAvailable', String(query.isAvailable));
+    }
     if (query.search) params.append('search', query.search);
     if (query.page) params.append('page', String(query.page));
     if (query.limit) params.append('limit', String(query.limit || 50));
 
     const qs = params.toString();
     try {
-      const serverResult = await request<any>(`/donors${qs ? `?${qs}` : ''}`);
-      let donorsList: any[] = [];
-
-      if (Array.isArray(serverResult)) {
-        donorsList = serverResult;
-      } else if (serverResult && Array.isArray(serverResult.donors)) {
-        donorsList = serverResult.donors;
-      }
+      const serverResult = await requestFull<any[]>(`/donors${qs ? `?${qs}` : ''}`);
+      const donorsList: any[] = Array.isArray(serverResult.data) ? serverResult.data : [];
 
       const normalized: DetailedDonor[] = donorsList.map((d: any) => ({
         id: d.id,
+        userId: d.userId ?? null,
         name: d.name,
         bloodGroup: d.bloodGroup,
         gender: d.gender || 'Male',
@@ -131,9 +177,12 @@ export const api = {
         email: d.email || '',
         district: d.district || 'Dhaka',
         thana: d.thana || 'Central',
+        address: d.address ?? null,
         lastDonationDate: d.lastDonationDate || null,
+        nextEligibleDate: d.nextEligibleDate || null,
         totalDonations: typeof d.totalDonations === 'number' ? d.totalDonations : 0,
         status: d.status || 'Eligible',
+        isAvailable: d.isAvailable !== undefined ? Boolean(d.isAvailable) : true,
         weightKg: typeof d.weightKg === 'number' ? d.weightKg : 65,
         readyForEmergency: d.readyForEmergency !== undefined ? d.readyForEmergency : true,
         notes: d.ineligibilityReason || d.notes,
@@ -141,11 +190,22 @@ export const api = {
 
       return {
         donors: normalized,
-        total: serverResult?.meta?.total ?? serverResult?.total ?? normalized.length,
+        total: serverResult?.meta?.total ?? normalized.length,
       };
     } catch (error) {
       console.warn('⚠️ Database query for donors failed:', (error as Error).message);
       return { donors: [], total: 0 };
+    }
+  },
+
+  /**
+   * Get donor by ID from PostgreSQL database (including full history for modal)
+   */
+  async getDonorDetails(id: string): Promise<any | null> {
+    try {
+      return await request<any>(`/donors/${id}`);
+    } catch {
+      return null;
     }
   },
 
@@ -208,7 +268,7 @@ export const api = {
   /**
    * Update existing donor profile in PostgreSQL database
    */
-  async updateDonor(id: string, data: Partial<CreateDonorDto & { status?: string; ineligibilityReason?: string }>): Promise<DetailedDonor> {
+  async updateDonor(id: string, data: Partial<Omit<CreateDonorDto, 'address' | 'email' | 'weightKg' | 'lastDonationDate' | 'totalDonations'> & UpdateDonorDto>): Promise<DetailedDonor> {
     const updated = await request<any>(`/donors/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
@@ -224,13 +284,38 @@ export const api = {
       email: updated.email || '',
       district: updated.district,
       thana: updated.thana,
+      address: updated.address ?? null,
       lastDonationDate: updated.lastDonationDate || null,
       totalDonations: typeof updated.totalDonations === 'number' ? updated.totalDonations : 0,
       status: updated.status || 'Eligible',
+      isAvailable: updated.isAvailable !== undefined ? Boolean(updated.isAvailable) : true,
       weightKg: typeof updated.weightKg === 'number' ? updated.weightKg : 65,
       readyForEmergency: updated.readyForEmergency !== undefined ? updated.readyForEmergency : true,
       notes: updated.ineligibilityReason || updated.notes,
     };
+  },
+
+  /**
+   * Delete or safely archive donor profile in PostgreSQL database
+   */
+  async deleteDonor(id: string): Promise<{ softDeleted?: boolean; message: string }> {
+    const res = await requestFull<any>(`/donors/${id}`, {
+      method: 'DELETE',
+    });
+    return {
+      softDeleted: res.data?.softDeleted,
+      message: res.message || res.data?.message || 'Donor deleted successfully.',
+    };
+  },
+
+  /**
+   * Adjust Blood Stock units in PostgreSQL
+   */
+  async updateBloodStock(bloodGroup: string, deltaUnits: number): Promise<BloodStockItem> {
+    return await request<BloodStockItem>(`/blood-stock/${encodeURIComponent(bloodGroup)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ deltaUnits }),
+    });
   },
 
   /**
@@ -268,6 +353,7 @@ export const api = {
     bloodGroup?: string;
     hospital?: string;
     requesterId?: string;
+    search?: string;
     page?: number;
     limit?: number;
   }): Promise<{ requests: BloodRequestItem[]; total: number }> {
@@ -277,14 +363,13 @@ export const api = {
       if (query?.bloodGroup && query.bloodGroup !== 'ALL') params.append('bloodGroup', query.bloodGroup);
       if (query?.hospital) params.append('hospital', query.hospital);
       if (query?.requesterId) params.append('requesterId', query.requesterId);
+      if (query?.search) params.append('search', query.search);
       if (query?.page) params.append('page', String(query.page));
       if (query?.limit) params.append('limit', String(query.limit));
       const qs = params.toString();
-      const res = await request<any>(`/blood-requests${qs ? `?${qs}` : ''}`);
-      if (Array.isArray(res)) {
-        return { requests: res, total: res.length };
-      }
-      return { requests: res.requests || [], total: res.pagination?.total || (res.requests?.length || 0) };
+      const res = await requestFull<BloodRequestItem[]>(`/blood-requests${qs ? `?${qs}` : ''}`);
+      const list = Array.isArray(res.data) ? res.data : [];
+      return { requests: list, total: res.meta?.total ?? list.length };
     } catch {
       return { requests: [], total: 0 };
     }
@@ -297,6 +382,28 @@ export const api = {
     return await request<BloodRequestItem>('/blood-requests', {
       method: 'POST',
       body: JSON.stringify(dto),
+    });
+  },
+
+  /**
+   * Update blood request details or assigned donor in PostgreSQL
+   */
+  async updateBloodRequest(
+    id: string,
+    dto: Partial<CreateBloodRequestDto & { assignedDonorId?: string | null; fulfilledUnits?: number; requiredDate?: string | null; contactName?: string | null }>
+  ): Promise<BloodRequestItem> {
+    return await request<BloodRequestItem>(`/blood-requests/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(dto),
+    });
+  },
+
+  /**
+   * Delete a blood request
+   */
+  async deleteBloodRequest(id: string): Promise<void> {
+    await request(`/blood-requests/${id}`, {
+      method: 'DELETE',
     });
   },
 
@@ -335,6 +442,8 @@ export const api = {
 
     return {
       id: created.id,
+      donorId: created.donorId,
+      bloodRequestId: created.bloodRequestId,
       donorName: created.donorName,
       donorPhone: created.donorPhone,
       bloodGroup: created.bloodGroup,
@@ -342,6 +451,7 @@ export const api = {
       appointmentTime: created.appointmentTime,
       location: created.location,
       status: created.status,
+      notes: created.notes ?? undefined,
     };
   },
 
@@ -353,9 +463,29 @@ export const api = {
   },
 
   /**
+   * Reschedule or edit appointment details
+   */
+  async updateAppointment(
+    id: string,
+    dto: {
+      appointmentDate?: string;
+      appointmentTime?: string;
+      location?: string;
+      status?: AppointmentStatus;
+      bloodRequestId?: string | null;
+      notes?: string | null;
+    }
+  ): Promise<DetailedAppointment> {
+    return await request<DetailedAppointment>(`/appointments/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(dto),
+    });
+  },
+
+  /**
    * Update appointment status in PostgreSQL
    */
-  async updateAppointmentStatus(id: string, status: 'Scheduled' | 'Completed' | 'Cancelled'): Promise<void> {
+  async updateAppointmentStatus(id: string, status: AppointmentStatus): Promise<void> {
     await request(`/appointments/${id}/status`, {
       method: 'PATCH',
       body: JSON.stringify({ status }),
@@ -363,13 +493,31 @@ export const api = {
   },
 
   /**
+   * Delete appointment in PostgreSQL
+   */
+  async deleteAppointment(id: string): Promise<void> {
+    await request(`/appointments/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  /**
    * Get donation records from PostgreSQL
    */
-  async getDonations(query?: { donorId?: string; bloodGroup?: string; page?: number; limit?: number }): Promise<DonationItem[]> {
+  async getDonations(query?: {
+    donorId?: string;
+    bloodGroup?: string;
+    status?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<DonationItem[]> {
     try {
       const params = new URLSearchParams();
       if (query?.donorId) params.append('donorId', query.donorId);
       if (query?.bloodGroup && query.bloodGroup !== 'ALL') params.append('bloodGroup', query.bloodGroup);
+      if (query?.status && query.status !== 'ALL') params.append('status', query.status);
+      if (query?.search) params.append('search', query.search);
       if (query?.page) params.append('page', String(query.page));
       if (query?.limit) params.append('limit', String(query.limit));
       const qs = params.toString();
@@ -390,6 +538,91 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(dto),
     });
+  },
+
+  /**
+   * Update existing donation record in PostgreSQL
+   */
+  async updateDonation(id: string, dto: UpdateDonationDto): Promise<DonationItem> {
+    return await request<DonationItem>(`/donations/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(dto),
+    });
+  },
+
+  /**
+   * Real notifications & Admin communication APIs
+   */
+  async getNotifications(filters?: {
+    donorId?: string;
+    bloodRequestId?: string;
+  }): Promise<{ notifications: NotificationItem[]; unreadCount: number }> {
+    try {
+      const params = new URLSearchParams();
+      if (filters?.donorId) params.append('donorId', filters.donorId);
+      if (filters?.bloodRequestId) params.append('bloodRequestId', filters.bloodRequestId);
+      const qs = params.toString();
+      const res = await requestFull<NotificationItem[]>(`/notifications${qs ? `?${qs}` : ''}`);
+      return {
+        notifications: Array.isArray(res.data) ? res.data : [],
+        unreadCount: (res.meta as any)?.unreadCount ?? 0,
+      };
+    } catch {
+      return { notifications: [], unreadCount: 0 };
+    }
+  },
+
+  async markNotificationRead(id: string): Promise<void> {
+    await request(`/notifications/${id}/read`, { method: 'PATCH' });
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    await request('/notifications/mark-all-read', { method: 'POST' });
+  },
+
+  async sendDonorMessage(payload: {
+    donorId: string;
+    title: string;
+    message: string;
+    channel?: 'IN_APP' | 'EMAIL';
+  }): Promise<{ notification: NotificationItem; message: string }> {
+    const res = await requestFull<NotificationItem>('/notifications/send-donor', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      notification: res.data,
+      message: res.message || 'Message recorded.',
+    };
+  },
+
+  async sendBloodRequestMessage(payload: {
+    bloodRequestId: string;
+    title: string;
+    message: string;
+    target?: 'REQUESTER' | 'ASSIGNED_DONOR' | 'BOTH';
+  }): Promise<{ notifications: NotificationItem[]; message: string }> {
+    const res = await requestFull<NotificationItem[]>('/notifications/send-request', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      notifications: Array.isArray(res.data) ? res.data : [],
+      message: res.message || 'Message recorded.',
+    };
+  },
+
+  /**
+   * Real database-backed Report Export Data
+   */
+  async getReportExportData(query: ReportExportQuery): Promise<ReportExportData> {
+    const params = new URLSearchParams();
+    params.append('reportType', query.reportType);
+    if (query.startDate) params.append('startDate', query.startDate);
+    if (query.endDate) params.append('endDate', query.endDate);
+    if (query.bloodGroup && query.bloodGroup !== 'ALL') params.append('bloodGroup', query.bloodGroup);
+    if (query.status && query.status !== 'ALL') params.append('status', query.status);
+    return await request<ReportExportData>(`/reports/export-data?${params.toString()}`);
   },
 
   /**

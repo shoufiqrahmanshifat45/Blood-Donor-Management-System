@@ -60,7 +60,7 @@ export class BloodRequestsController {
       const updated = await requestsService.updateRequestStatus(
         req.params.id,
         req.body.status,
-        req.user
+        req.user!
       );
       res.status(200).json({
         success: true,

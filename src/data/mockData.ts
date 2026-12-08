@@ -206,6 +206,7 @@ export const BLOOD_COMPATIBILITY: Record<string, { canDonateTo: string[]; canRec
 // Rich Seed Donors Dataset Covering All 8 Blood Groups
 export interface DetailedDonor {
   id: string;
+  userId?: string | null;
   name: string;
   bloodGroup: 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
   gender: 'Male' | 'Female' | 'Other';
@@ -214,9 +215,12 @@ export interface DetailedDonor {
   email: string;
   district: string;
   thana: string;
+  address?: string | null;
   lastDonationDate: string | null;
+  nextEligibleDate?: string | null;
   totalDonations: number;
   status: 'Eligible' | 'Ineligible' | 'Pending';
+  isAvailable?: boolean;
   weightKg: number;
   readyForEmergency: boolean;
   notes?: string;
@@ -425,13 +429,15 @@ export const INITIAL_DONORS: DetailedDonor[] = [
 // Seed Appointments
 export interface DetailedAppointment {
   id: string;
+  donorId?: string | null;
+  bloodRequestId?: string | null;
   donorName: string;
   donorPhone: string;
   bloodGroup: string;
   appointmentDate: string;
   appointmentTime: string;
   location: string;
-  status: 'Scheduled' | 'Completed' | 'Cancelled';
+  status: 'Scheduled' | 'Confirmed' | 'Completed' | 'Cancelled' | 'NoShow';
   notes?: string;
 }
 

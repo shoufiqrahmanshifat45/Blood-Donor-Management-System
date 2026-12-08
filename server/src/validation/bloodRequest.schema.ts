@@ -26,6 +26,7 @@ export const updateBloodRequestSchema = z.object({
   requiredDate: z.string().optional().nullable(),
   notes: z.string().trim().max(500).optional().nullable(),
   fulfilledUnits: z.coerce.number().int().min(0).optional(),
+  assignedDonorId: z.string().trim().min(1).optional().nullable(),
 });
 
 export const updateRequestStatusSchema = z.object({
@@ -37,6 +38,7 @@ export const bloodRequestQuerySchema = z.object({
   bloodGroup: z.string().optional(),
   hospital: z.string().optional(),
   requesterId: z.string().optional(),
+  search: z.string().optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
 });

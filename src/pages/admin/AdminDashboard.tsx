@@ -26,6 +26,8 @@ import { useAuth } from '../../context/AuthContext';
 
 // Full Page Views
 import { DonorsView } from '../DonorsView';
+import { DonationsView } from '../DonationsView';
+import { BloodStockView } from '../BloodStockView';
 import { FindDonorsView } from '../FindDonorsView';
 import { BloodRequestsView } from '../BloodRequestsView';
 import { AppointmentsView } from '../AppointmentsView';
@@ -35,24 +37,53 @@ import { SettingsView } from '../SettingsView';
 import { AuthModal } from '../../components/modals/AuthModal';
 import { DonorRegistrationModal } from '../DonorRegistrationModal';
 
+const TAB_TO_PATH: Record<string, string> = {
+  dashboard: '/management',
+  donors: '/management/donors',
+  donations: '/management/donations',
+  'blood-requests': '/management/requests',
+  'blood-stock': '/management/blood-stock',
+  appointments: '/management/appointments',
+  reports: '/management/reports',
+  settings: '/management/settings',
+  'search-blood-group': '/management/search-blood-group',
+  'bmi-calculator': '/management/bmi-calculator',
+  eligibility: '/management/eligibility',
+  'emergency-contacts': '/management/emergency-contacts',
+  tools: '/management/tools',
+};
+
 export const AdminDashboard: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  // Map subpaths from URL to tabs if provided
+  // Map subpaths from URL to tabs cleanly
   const getInitialTab = () => {
-    const path = location.pathname.replace('/management', '').replace('/', '');
+    const path = location.pathname.replace(/^\/management\/?/, '').replace(/\/+$/, '');
     if (path === 'donors') return 'donors';
-    if (path === 'requests') return 'blood-requests';
+    if (path === 'donations') return 'donations';
+    if (path === 'requests' || path === 'blood-requests') return 'blood-requests';
     if (path === 'blood-stock') return 'blood-stock';
     if (path === 'appointments') return 'appointments';
     if (path === 'reports') return 'reports';
     if (path === 'settings') return 'settings';
+    if (path === 'search-blood-group') return 'search-blood-group';
+    if (path === 'bmi-calculator') return 'bmi-calculator';
+    if (path === 'eligibility') return 'eligibility';
+    if (path === 'emergency-contacts') return 'emergency-contacts';
+    if (path === 'tools') return 'tools';
     return 'dashboard';
   };
 
   const [currentTab, setCurrentTab] = useState(getInitialTab());
+  const navigateToTab = (tab: string) => {
+    setCurrentTab(tab);
+    const targetPath = TAB_TO_PATH[tab] || '/management';
+    if (location.pathname !== targetPath) {
+      navigate(targetPath);
+    }
+  };
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeModal, setActiveModal] = useState<string | null>(null);
@@ -76,13 +107,13 @@ export const AdminDashboard: React.FC = () => {
     if (actionId === 'add-donor') {
       setIsRegisterDonorOpen(true);
     } else if (actionId === 'book-appointment') {
-      setCurrentTab('appointments');
+      navigateToTab('appointments');
     } else if (actionId === 'view-reports') {
-      setCurrentTab('reports');
+      navigateToTab('reports');
     } else if (actionId === 'search-blood-group') {
-      setCurrentTab('search-blood-group');
+      navigateToTab('search-blood-group');
     } else if (actionId === 'bmi-calculator') {
-      setCurrentTab('bmi-calculator');
+      navigateToTab('bmi-calculator');
     } else if (actionId === 'register-request') {
       setActiveModal('register-request');
     } else {
@@ -109,9 +140,28 @@ export const AdminDashboard: React.FC = () => {
             : 'Please specify criteria to filter donors.'
         );
       }
-      setCurrentTab('search-blood-group');
+      navigateToTab('search-blood-group');
     } finally {
       setIsSearching(false);
+    }
+  };
+
+  const handleStatCardClick = (metricId: string) => {
+    switch (metricId) {
+      case 'total-donors':
+        navigateToTab('donors');
+        break;
+      case 'total-donations':
+        navigateToTab('donations');
+        break;
+      case 'blood-requests':
+        navigateToTab('blood-requests');
+        break;
+      case 'available-units':
+        navigateToTab('blood-stock');
+        break;
+      default:
+        break;
     }
   };
 
@@ -209,7 +259,7 @@ export const AdminDashboard: React.FC = () => {
             <StatCardSkeleton />
           </div>
         ) : (
-          <StatCards stats={statMetrics} />
+          <StatCards stats={statMetrics} onCardClick={handleStatCardClick} />
         )}
 
         {/* Row 2: Donors by Blood Group & Gender Distribution */}
@@ -224,7 +274,7 @@ export const AdminDashboard: React.FC = () => {
               <DonorsByBloodGroupChart data={bloodGroupChartData} />
               <GenderDistributionChart
                 data={genderData}
-                totalDonors={data?.totalDonorsCount || '1,248'}
+                totalDonors={data?.totalDonorsCount || '0'}
               />
             </>
           )}
@@ -240,7 +290,7 @@ export const AdminDashboard: React.FC = () => {
             ) : (
               <BloodStockTable
                 stock={stockData}
-                onViewAll={() => setCurrentTab('reports')}
+                onViewAll={() => navigateToTab('blood-stock')}
               />
             )}
           </div>
@@ -267,7 +317,7 @@ export const AdminDashboard: React.FC = () => {
         ) : (
           <RecentBloodRequests
             requests={recentRequestsData}
-            onViewAll={() => setCurrentTab('blood-requests')}
+            onViewAll={() => navigateToTab('blood-requests')}
           />
         )}
 
@@ -283,16 +333,19 @@ export const AdminDashboard: React.FC = () => {
         return (
           <DonorsView
             initialSearchQuery={searchQuery}
-            onRequestBlood={() => setCurrentTab('blood-requests')}
-            onBookAppointment={() => setCurrentTab('appointments')}
+            onRequestBlood={() => navigateToTab('blood-requests')}
+            onBookAppointment={() => navigateToTab('appointments')}
+            onDataChange={refresh}
           />
         );
+      case 'donations':
+        return <DonationsView searchQuery={searchQuery} onDataChange={refresh} />;
       case 'blood-requests':
-        return <BloodRequestsView />;
+        return <BloodRequestsView onDataChange={refresh} />;
       case 'blood-stock':
-        return <ReportsView />;
+        return <BloodStockView onDataChange={refresh} />;
       case 'appointments':
-        return <AppointmentsView onNavigateTab={(tab) => setCurrentTab(tab)} />;
+        return <AppointmentsView onNavigateTab={(tab) => navigateToTab(tab)} onDataChange={refresh} />;
       case 'reports':
         return <ReportsView />;
       case 'search-blood-group':
@@ -301,18 +354,18 @@ export const AdminDashboard: React.FC = () => {
             initialBloodGroup={searchBloodParams.bloodGroup}
             initialDistrict={searchBloodParams.district}
             initialThana={searchBloodParams.thana}
-            onBookAppointment={() => setCurrentTab('appointments')}
-            onRequestBlood={() => setCurrentTab('blood-requests')}
+            onBookAppointment={() => navigateToTab('appointments')}
+            onRequestBlood={() => navigateToTab('blood-requests')}
           />
         );
       case 'bmi-calculator':
-        return <ToolsView defaultTab="bmi" onNavigateTab={(tab) => setCurrentTab(tab)} />;
+        return <ToolsView defaultTab="bmi" onNavigateTab={(tab) => navigateToTab(tab)} />;
       case 'eligibility':
-        return <ToolsView defaultTab="eligibility" onNavigateTab={(tab) => setCurrentTab(tab)} />;
+        return <ToolsView defaultTab="eligibility" onNavigateTab={(tab) => navigateToTab(tab)} />;
       case 'emergency-contacts':
-        return <ToolsView defaultTab="emergency" onNavigateTab={(tab) => setCurrentTab(tab)} />;
+        return <ToolsView defaultTab="emergency" onNavigateTab={(tab) => navigateToTab(tab)} />;
       case 'tools':
-        return <ToolsView defaultTab="search" onNavigateTab={(tab) => setCurrentTab(tab)} />;
+        return <ToolsView defaultTab="search" onNavigateTab={(tab) => navigateToTab(tab)} />;
       case 'settings':
         return <SettingsView />;
       case 'dashboard':
@@ -332,7 +385,7 @@ export const AdminDashboard: React.FC = () => {
         <Sidebar
           currentTab={currentTab}
           onTabChange={(tab) => {
-            setCurrentTab(tab);
+            navigateToTab(tab);
             setSidebarOpen(false);
           }}
         />
@@ -354,7 +407,7 @@ export const AdminDashboard: React.FC = () => {
           onSearchChange={setSearchQuery}
           onSearchSubmit={() => {
             if (searchQuery.trim()) {
-              setCurrentTab('donors');
+              navigateToTab('donors');
             }
           }}
           onProfileClick={() => setIsAuthModalOpen(true)}
@@ -364,7 +417,7 @@ export const AdminDashboard: React.FC = () => {
         <main className="flex-1 px-5 py-3.5 space-y-3 max-w-[1536px] w-full">
           {error && (
             <ErrorBanner
-              message={`Backend service offline (${error}). Displaying local cached data.`}
+              message={`Backend API error: ${error}`}
               onRetry={refresh}
             />
           )}

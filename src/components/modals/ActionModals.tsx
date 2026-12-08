@@ -3,6 +3,7 @@ import { Calculator, UserPlus, Droplet, Calendar, HeartHandshake } from 'lucide-
 import { Dialog } from '../common/Dialog';
 import { FormField, TextInput, SelectInput, Button } from '../common/FormInputs';
 import { useNotification } from '../../context/NotificationContext';
+import { useAuth } from '../../context/AuthContext';
 import { api } from '../../services/api';
 import { BloodGroup } from '../../types/api';
 
@@ -18,6 +19,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   onSuccess,
 }) => {
   const { success, error } = useNotification();
+  const { user } = useAuth();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // BMI Calculator State
@@ -114,7 +116,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
         bloodGroup: requestBlood,
         units: parseInt(requestUnits, 10) || 1,
         urgency: 'Urgent',
-        contactPhone: requestPhone || '+880 1711-000000',
+        contactPhone: requestPhone.trim(),
       });
       success('Blood Request Broadcasted!', `Request for ${patientName} at ${hospitalName} is live.`);
       if (onSuccess) onSuccess();
@@ -130,12 +132,16 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   };
 
   const handleBookSlot = async (slot: string) => {
+    if (!user?.phone) {
+      error('Phone Required', 'Please add a phone number to your profile or use the Appointments page.');
+      return;
+    }
     setIsSubmitting(true);
     try {
       await api.bookAppointment({
-        donorName: 'Current User',
-        donorPhone: '+880 1700-000000',
-        bloodGroup: 'O+',
+        donorName: user.name,
+        donorPhone: user.phone,
+        bloodGroup: (user.donorProfile?.bloodGroup as BloodGroup) || 'O+',
         appointmentDate: new Date(Date.now() + 86400000).toISOString().split('T')[0],
         appointmentTime: slot,
         location: 'Dhaka Central Blood Bank',

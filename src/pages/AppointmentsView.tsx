@@ -15,25 +15,32 @@ import {
   FileText,
   User,
   HeartPulse,
+  Edit3,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { DetailedAppointment, DetailedDonor } from '../data/mockData';
+import { AppointmentStatus, BloodRequestItem } from '../types/api';
 import { useNotification } from '../context/NotificationContext';
 
 interface AppointmentsViewProps {
   onNavigateTab?: (tab: string) => void;
+  onDataChange?: () => void;
 }
 
-export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTab }) => {
+export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTab, onDataChange }) => {
   const [appointments, setAppointments] = useState<DetailedAppointment[]>([]);
+  const [bloodRequests, setBloodRequests] = useState<BloodRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Scheduled' | 'Completed' | 'Cancelled'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | AppointmentStatus>('ALL');
   const [bloodGroupFilter, setBloodGroupFilter] = useState<string>('ALL');
 
   // Book Appointment Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState({
+    donorId: '',
+    bloodRequestId: '',
     donorName: '',
     donorPhone: '',
     bloodGroup: 'O+',
@@ -42,6 +49,12 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
     location: 'Dhaka Medical College Hospital',
     notes: '',
   });
+  const [editingApt, setEditingApt] = useState<DetailedAppointment | null>(null);
+  const [editDate, setEditDate] = useState('');
+  const [editTime, setEditTime] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editStatus, setEditStatus] = useState<AppointmentStatus>('Scheduled');
+  const [editNotes, setEditNotes] = useState('');
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -87,12 +100,14 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
     api.searchDonors({ limit: 100 }).then((res) => {
       if (res && res.donors) setRegisteredDonors(res.donors);
     }).catch(() => {});
+    api.getBloodRequests({ limit: 50 }).then((res) => {
+      if (res && res.requests) {
+        setBloodRequests(res.requests.filter((r) => r.urgency === 'Urgent' || r.urgency === 'Pending'));
+      }
+    }).catch(() => {});
   }, []);
 
-  const handleStatusChange = async (
-    id: string,
-    newStatus: 'Scheduled' | 'Completed' | 'Cancelled'
-  ) => {
+  const handleStatusChange = async (id: string, newStatus: AppointmentStatus) => {
     try {
       await api.updateAppointmentStatus(id, newStatus);
       setAppointments((prev) =>
@@ -100,10 +115,46 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
       );
       success(
         'Status Updated',
-        `Appointment has been marked as ${newStatus}.`
+        `Appointment has been marked as ${newStatus}. Note: only verified Donations modify blood stock.`
       );
-    } catch {
-      notifyError('Update Failed', 'Could not update appointment status.');
+      onDataChange?.();
+    } catch (err: any) {
+      notifyError('Update Failed', err?.message || 'Could not update appointment status.');
+    }
+  };
+
+  const handleSaveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingApt) return;
+    setSubmitting(true);
+    try {
+      const updated = await api.updateAppointment(editingApt.id, {
+        appointmentDate: editDate,
+        appointmentTime: editTime,
+        location: editLocation,
+        status: editStatus,
+        notes: editNotes.trim() || null,
+      });
+      setAppointments((prev) => prev.map((a) => (a.id === editingApt.id ? { ...a, ...updated } : a)));
+      setEditingApt(null);
+      success('Appointment Updated', 'Schedule details saved.');
+      onDataChange?.();
+    } catch (err: any) {
+      notifyError('Reschedule Failed', err?.message || 'Could not reschedule appointment.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteAppointment = async (apt: DetailedAppointment) => {
+    if (!confirm(`Delete appointment for ${apt.donorName} on ${apt.appointmentDate}?`)) return;
+    try {
+      await api.deleteAppointment(apt.id);
+      setAppointments((prev) => prev.filter((a) => a.id !== apt.id));
+      success('Appointment Removed', 'Scheduled slot deleted.');
+      onDataChange?.();
+    } catch (err: any) {
+      notifyError('Delete Failed', err?.message || 'Could not delete appointment.');
     }
   };
 
@@ -129,12 +180,15 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
     setSubmitting(true);
     try {
       const newApt = await api.bookAppointment({
+        donorId: formData.donorId || undefined,
+        bloodRequestId: formData.bloodRequestId || undefined,
         donorName: formData.donorName.trim(),
         donorPhone: formData.donorPhone.trim(),
         bloodGroup: formData.bloodGroup as any,
         appointmentDate: formData.appointmentDate,
         appointmentTime: formData.appointmentTime,
         location: formData.location,
+        notes: formData.notes.trim() || undefined,
       });
 
       setAppointments((prev) => [newApt, ...prev]);
@@ -144,6 +198,8 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
       );
       setIsModalOpen(false);
       setFormData({
+        donorId: '',
+        bloodRequestId: '',
         donorName: '',
         donorPhone: '',
         bloodGroup: 'O+',
@@ -152,8 +208,9 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
         location: 'Dhaka Medical College Hospital',
         notes: '',
       });
-    } catch {
-      notifyError('Scheduling Failed', 'Unable to book appointment at this time.');
+      onDataChange?.();
+    } catch (err: any) {
+      notifyError('Scheduling Failed', err?.message || 'Unable to book appointment at this time.');
     } finally {
       setSubmitting(false);
     }
@@ -258,7 +315,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
         <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
           {/* Status Filter Tabs */}
           <div className="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-[#131d33] rounded-xl self-start overflow-x-auto max-w-full">
-            {(['ALL', 'Scheduled', 'Completed', 'Cancelled'] as const).map((tab) => (
+            {(['ALL', 'Scheduled', 'Confirmed', 'Completed', 'Cancelled', 'NoShow'] as const).map((tab) => (
               <button
                 key={tab}
                 onClick={() => setStatusFilter(tab)}
@@ -413,14 +470,16 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
                         className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold ${
                           apt.status === 'Completed'
                             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400'
-                            : apt.status === 'Cancelled'
+                            : apt.status === 'Confirmed'
+                            ? 'bg-blue-100 text-blue-700 dark:bg-blue-950/60 dark:text-blue-400'
+                            : apt.status === 'Cancelled' || apt.status === 'NoShow'
                             ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                             : 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400'
                         }`}
                       >
                         {apt.status === 'Completed' ? (
                           <CheckCircle2 className="w-3 h-3" />
-                        ) : apt.status === 'Cancelled' ? (
+                        ) : apt.status === 'Cancelled' || apt.status === 'NoShow' ? (
                           <XCircle className="w-3 h-3" />
                         ) : (
                           <Clock className="w-3 h-3" />
@@ -431,14 +490,30 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
 
                     <td className="py-3.5 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        {apt.status === 'Scheduled' && (
+                        {(apt.status === 'Scheduled' || apt.status === 'Confirmed') && (
                           <>
+                            {apt.status === 'Scheduled' && (
+                              <button
+                                onClick={() => handleStatusChange(apt.id, 'Confirmed')}
+                                title="Confirm Appointment"
+                                className="px-2 py-1 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 rounded-lg text-[11px] font-semibold transition-colors"
+                              >
+                                Confirm
+                              </button>
+                            )}
                             <button
                               onClick={() => handleStatusChange(apt.id, 'Completed')}
-                              title="Mark as Completed"
+                              title="Mark Completed"
                               className="p-1.5 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:hover:bg-emerald-900/60 text-emerald-600 dark:text-emerald-400 rounded-lg transition-colors"
                             >
                               <Check className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => handleStatusChange(apt.id, 'NoShow')}
+                              title="Mark Missed / No-Show"
+                              className="px-2 py-1 bg-amber-50 hover:bg-amber-100 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 rounded-lg text-[11px] font-semibold"
+                            >
+                              Missed
                             </button>
                             <button
                               onClick={() => handleStatusChange(apt.id, 'Cancelled')}
@@ -449,14 +524,27 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
                             </button>
                           </>
                         )}
-                        {apt.status !== 'Scheduled' && (
-                          <button
-                            onClick={() => handleStatusChange(apt.id, 'Scheduled')}
-                            className="text-[11px] text-blue-600 dark:text-blue-400 hover:underline font-semibold"
-                          >
-                            Reopen
-                          </button>
-                        )}
+                        <button
+                          onClick={() => {
+                            setEditingApt(apt);
+                            setEditDate(apt.appointmentDate);
+                            setEditTime(apt.appointmentTime);
+                            setEditLocation(apt.location);
+                            setEditStatus(apt.status);
+                            setEditNotes(apt.notes || '');
+                          }}
+                          title="Reschedule / Edit"
+                          className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-blue-50 dark:hover:bg-blue-950/40"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => handleDeleteAppointment(apt)}
+                          title="Delete Appointment"
+                          className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -507,6 +595,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
                     if (found) {
                       setFormData({
                         ...formData,
+                        donorId: found.id,
                         donorName: found.name,
                         donorPhone: found.phone,
                         bloodGroup: found.bloodGroup,
@@ -518,11 +607,31 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
                   <option value="">-- Choose registered donor --</option>
                   {registeredDonors.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.name} ({d.bloodGroup}) - {d.phone}
+                      {d.name} ({d.bloodGroup}) - {d.phone} {d.isAvailable === false || d.status === 'Ineligible' ? '[Unavailable/Deferred]' : ''}
                     </option>
                   ))}
                 </select>
               </div>
+
+              {bloodRequests.length > 0 && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+                    Coordinate for Blood Request (Optional)
+                  </label>
+                  <select
+                    value={formData.bloodRequestId}
+                    onChange={(e) => setFormData({ ...formData, bloodRequestId: e.target.value })}
+                    className="w-full px-3 py-2 bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-800 dark:text-slate-200"
+                  >
+                    <option value="">-- General Voluntary Donation --</option>
+                    {bloodRequests.map((req) => (
+                      <option key={req.id} value={req.id}>
+                        {req.patientName} ({req.bloodGroup}) — {req.hospital}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Donor Name & Blood Group */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -673,6 +782,88 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
                   className="px-4 py-2 bg-[#ef4444] hover:bg-[#dc2626] disabled:opacity-50 text-white text-xs md:text-sm font-semibold rounded-xl shadow-md shadow-red-500/20 transition-all"
                 >
                   {submitting ? 'Confirming...' : 'Confirm Appointment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Reschedule / Edit Appointment Modal */}
+      {editingApt && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-[#0c1527] w-full max-w-md rounded-2xl shadow-2xl border border-slate-100 dark:border-[#15213b] p-6">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <div>
+                <h3 className="font-bold text-base text-slate-900 dark:text-white">Reschedule / Edit Appointment</h3>
+                <p className="text-xs text-slate-400">{editingApt.donorName} ({editingApt.bloodGroup})</p>
+              </div>
+              <button onClick={() => setEditingApt(null)} className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="w-4 h-4 text-slate-500" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEdit} className="mt-4 space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1">Date</label>
+                  <input
+                    type="date"
+                    required
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Time Slot</label>
+                  <select
+                    value={editTime}
+                    onChange={(e) => setEditTime(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                  >
+                    {timeSlots.map((slot) => (
+                      <option key={slot} value={slot}>{slot}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Center / Hospital</label>
+                <input
+                  type="text"
+                  required
+                  value={editLocation}
+                  onChange={(e) => setEditLocation(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Status</label>
+                <select
+                  value={editStatus}
+                  onChange={(e) => setEditStatus(e.target.value as AppointmentStatus)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                >
+                  <option value="Scheduled">Scheduled</option>
+                  <option value="Confirmed">Confirmed</option>
+                  <option value="Completed">Completed</option>
+                  <option value="NoShow">NoShow (Missed)</option>
+                  <option value="Cancelled">Cancelled</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Notes</label>
+                <textarea
+                  rows={2}
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 resize-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setEditingApt(null)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold">Cancel</button>
+                <button type="submit" disabled={submitting} className="px-4 py-2 rounded-xl bg-blue-600 text-white font-semibold disabled:opacity-60">
+                  {submitting ? 'Saving...' : 'Save Changes'}
                 </button>
               </div>
             </form>

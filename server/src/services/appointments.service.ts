@@ -6,15 +6,36 @@ import {
   toPrismaAppointmentStatus,
   fromPrismaAppointmentStatus,
 } from '../types/shared.js';
-import { NotFoundError, ServiceUnavailableError } from '../utils/errors.js';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+  ServiceUnavailableError,
+} from '../utils/errors.js';
 
-import { Role } from '@prisma/client';
+import { AppointmentStatus, DonorStatus, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../types/express.js';
+
+const ADMIN_STAFF_ROLES: Role[] = [
+  Role.ADMIN,
+  Role.SUPER_ADMIN,
+  Role.STAFF,
+  Role.HOSPITAL_COORDINATOR,
+];
 
 export class AppointmentsService {
   async getAppointments(
-    query: { status?: string; date?: string; page?: number; limit?: number },
-    currentUser?: AuthenticatedUser
+    query: {
+      status?: string;
+      date?: string;
+      donorId?: string;
+      bloodRequestId?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    },
+    currentUser: AuthenticatedUser
   ) {
     const isDbConnected = await checkDatabaseConnection();
     if (!isDbConnected) {
@@ -26,40 +47,57 @@ export class AppointmentsService {
       where.status = toPrismaAppointmentStatus(query.status);
     }
     if (query.date) {
-      where.appointmentDate = new Date(query.date);
+      const start = new Date(`${query.date}T00:00:00.000Z`);
+      const end = new Date(`${query.date}T23:59:59.999Z`);
+      where.appointmentDate = { gte: start, lte: end };
+    }
+    if (query.donorId) {
+      where.donorId = query.donorId;
+    }
+    if (query.bloodRequestId) {
+      where.bloodRequestId = query.bloodRequestId;
+    }
+    if (query.search) {
+      where.AND = [
+        ...(where.AND || []),
+        {
+          OR: [
+            { donorName: { contains: query.search, mode: 'insensitive' } },
+            { donorPhone: { contains: query.search } },
+            { location: { contains: query.search, mode: 'insensitive' } },
+          ],
+        },
+      ];
     }
 
     // Role-based privacy scoping: general members see only their own appointments
-    if (currentUser) {
-      const allowedAdminRoles: Role[] = [Role.ADMIN, Role.SUPER_ADMIN, Role.STAFF, Role.HOSPITAL_COORDINATOR];
-      const isStaffOrAdmin = allowedAdminRoles.includes(currentUser.role);
-      if (!isStaffOrAdmin) {
-        const linkedDonor = await prisma.donor.findUnique({
-          where: { userId: currentUser.id },
-        });
+    const isStaffOrAdmin = ADMIN_STAFF_ROLES.includes(currentUser.role);
+    if (!isStaffOrAdmin) {
+      const linkedDonor = await prisma.donor.findUnique({
+        where: { userId: currentUser.id },
+      });
 
-        const userRecord = await prisma.user.findUnique({
-          where: { id: currentUser.id },
-          select: { phone: true },
-        });
+      const userRecord = await prisma.user.findUnique({
+        where: { id: currentUser.id },
+        select: { phone: true },
+      });
 
-        const conditions: any[] = [];
-        if (linkedDonor) {
-          conditions.push({ donorId: linkedDonor.id });
-          if (linkedDonor.phone) conditions.push({ donorPhone: linkedDonor.phone });
-        }
-        if (userRecord?.phone) {
-          conditions.push({ donorPhone: userRecord.phone });
-        }
+      const conditions: any[] = [];
+      if (linkedDonor) {
+        conditions.push({ donorId: linkedDonor.id });
+        if (linkedDonor.phone) conditions.push({ donorPhone: linkedDonor.phone });
+      }
+      if (userRecord?.phone) {
+        conditions.push({ donorPhone: userRecord.phone });
+      }
 
-        if (conditions.length > 0) {
-          where.OR = conditions;
-        } else {
-          return {
-            appointments: [],
-            pagination: { total: 0, page: 1, limit: query.limit || 30, totalPages: 0 },
-          };
-        }
+      if (conditions.length > 0) {
+        where.OR = conditions;
+      } else {
+        return {
+          appointments: [],
+          pagination: { total: 0, page: 1, limit: query.limit || 30, totalPages: 0 },
+        };
       }
     }
 
@@ -72,10 +110,13 @@ export class AppointmentsService {
         where,
         take: limit,
         skip,
-        orderBy: [{ appointmentDate: 'asc' }],
+        orderBy: [{ appointmentDate: 'asc' }, { createdAt: 'desc' }],
         include: {
           donor: {
-            select: { id: true, name: true, phone: true, email: true },
+            select: { id: true, name: true, phone: true, email: true, isAvailable: true, status: true },
+          },
+          bloodRequest: {
+            select: { id: true, patientName: true, hospital: true, bloodGroup: true, urgency: true },
           },
         },
       }),
@@ -86,6 +127,7 @@ export class AppointmentsService {
       appointments: records.map((r) => ({
         id: r.id,
         donorId: r.donorId,
+        bloodRequestId: r.bloodRequestId,
         donorName: r.donorName,
         donorPhone: r.donorPhone,
         bloodGroup: fromPrismaBloodGroup(r.bloodGroup),
@@ -95,6 +137,12 @@ export class AppointmentsService {
         status: fromPrismaAppointmentStatus(r.status),
         notes: r.notes,
         donor: r.donor,
+        bloodRequest: r.bloodRequest
+          ? {
+              ...r.bloodRequest,
+              bloodGroup: fromPrismaBloodGroup(r.bloodRequest.bloodGroup),
+            }
+          : null,
         createdAt: r.createdAt.toISOString(),
       })),
       pagination: {
@@ -106,7 +154,7 @@ export class AppointmentsService {
     };
   }
 
-  async getAppointmentById(id: string, currentUser?: AuthenticatedUser) {
+  async getAppointmentById(id: string, currentUser: AuthenticatedUser) {
     const isDbConnected = await checkDatabaseConnection();
     if (!isDbConnected) {
       throw new ServiceUnavailableError('Database service unavailable.');
@@ -116,7 +164,10 @@ export class AppointmentsService {
       where: { id },
       include: {
         donor: {
-          select: { id: true, name: true, phone: true, bloodGroup: true, district: true },
+          select: { id: true, userId: true, name: true, phone: true, bloodGroup: true, district: true },
+        },
+        bloodRequest: {
+          select: { id: true, patientName: true, hospital: true, urgency: true },
         },
       },
     });
@@ -125,9 +176,23 @@ export class AppointmentsService {
       throw new NotFoundError(`Appointment with ID ${id} not found.`);
     }
 
+    const isStaffOrAdmin = ADMIN_STAFF_ROLES.includes(currentUser.role);
+    if (!isStaffOrAdmin) {
+      const userRecord = await prisma.user.findUnique({
+        where: { id: currentUser.id },
+        select: { phone: true },
+      });
+      const ownsByDonor = Boolean(record.donor?.userId && record.donor.userId === currentUser.id);
+      const ownsByPhone = Boolean(userRecord?.phone && userRecord.phone === record.donorPhone);
+      if (!ownsByDonor && !ownsByPhone) {
+        throw new ForbiddenError('You can only inspect your own appointments.');
+      }
+    }
+
     return {
       id: record.id,
       donorId: record.donorId,
+      bloodRequestId: record.bloodRequestId,
       donorName: record.donorName,
       donorPhone: record.donorPhone,
       bloodGroup: fromPrismaBloodGroup(record.bloodGroup),
@@ -137,38 +202,121 @@ export class AppointmentsService {
       status: fromPrismaAppointmentStatus(record.status),
       notes: record.notes,
       donor: record.donor,
+      bloodRequest: record.bloodRequest,
       createdAt: record.createdAt.toISOString(),
       updatedAt: record.updatedAt.toISOString(),
     };
   }
 
-  async createAppointment(dto: CreateAppointmentDto) {
+  private async ensureNoConflict(params: {
+    appointmentDate: Date;
+    appointmentTime: string;
+    donorId?: string | null;
+    donorPhone: string;
+    excludeId?: string;
+  }) {
+    const dayStart = new Date(params.appointmentDate);
+    dayStart.setUTCHours(0, 0, 0, 0);
+    const dayEnd = new Date(params.appointmentDate);
+    dayEnd.setUTCHours(23, 59, 59, 999);
+
+    const identityOr: any[] = [{ donorPhone: params.donorPhone.trim() }];
+    if (params.donorId) {
+      identityOr.push({ donorId: params.donorId });
+    }
+
+    const conflict = await prisma.appointment.findFirst({
+      where: {
+        ...(params.excludeId ? { id: { not: params.excludeId } } : {}),
+        status: { in: [AppointmentStatus.SCHEDULED, AppointmentStatus.CONFIRMED] },
+        appointmentDate: { gte: dayStart, lte: dayEnd },
+        appointmentTime: { equals: params.appointmentTime.trim(), mode: 'insensitive' },
+        OR: identityOr,
+      },
+    });
+
+    if (conflict) {
+      throw new ConflictError(
+        'This donor already has an active appointment scheduled at that date and time.'
+      );
+    }
+  }
+
+  async createAppointment(dto: CreateAppointmentDto & { donorId?: string | null; bloodRequestId?: string | null; status?: string; notes?: string | null }) {
     const isDbConnected = await checkDatabaseConnection();
     if (!isDbConnected) {
       throw new ServiceUnavailableError('Cannot schedule appointment: Database service is offline.');
     }
 
-    // Attempt to match registered donor profile by phone
-    const matchingDonor = await prisma.donor.findFirst({
-      where: { phone: dto.donorPhone.trim() },
+    const parsedDate = new Date(dto.appointmentDate);
+    if (Number.isNaN(parsedDate.getTime())) {
+      throw new BadRequestError('Invalid appointment date.');
+    }
+
+    let matchingDonor: any = null;
+    if (dto.donorId) {
+      matchingDonor = await prisma.donor.findUnique({
+        where: { id: dto.donorId },
+      });
+      if (!matchingDonor || matchingDonor.isDeleted) {
+        throw new NotFoundError(`Donor with ID ${dto.donorId} not found.`);
+      }
+    } else {
+      matchingDonor = await prisma.donor.findFirst({
+        where: { phone: dto.donorPhone.trim(), isDeleted: false },
+      });
+    }
+
+    if (matchingDonor) {
+      if (!matchingDonor.isAvailable || matchingDonor.status === DonorStatus.INELIGIBLE) {
+        throw new BadRequestError(
+          `Donor ${matchingDonor.name} is currently unavailable or medically ineligible for scheduling.`
+        );
+      }
+      if (matchingDonor.nextEligibleDate && parsedDate < matchingDonor.nextEligibleDate) {
+        throw new BadRequestError(
+          `Selected appointment date is before donor's next eligible date (${matchingDonor.nextEligibleDate.toISOString().split('T')[0]}).`
+        );
+      }
+    }
+
+    if (dto.bloodRequestId) {
+      const reqRecord = await prisma.bloodRequest.findUnique({ where: { id: dto.bloodRequestId } });
+      if (!reqRecord) {
+        throw new NotFoundError(`Blood request with ID ${dto.bloodRequestId} not found.`);
+      }
+    }
+
+    const resolvedPhone = matchingDonor ? matchingDonor.phone : dto.donorPhone.trim();
+    const resolvedName = matchingDonor ? matchingDonor.name : dto.donorName.trim();
+    const resolvedGroup = matchingDonor ? matchingDonor.bloodGroup : toPrismaBloodGroup(dto.bloodGroup);
+
+    await this.ensureNoConflict({
+      appointmentDate: parsedDate,
+      appointmentTime: dto.appointmentTime,
+      donorId: matchingDonor?.id || null,
+      donorPhone: resolvedPhone,
     });
 
     const record = await prisma.appointment.create({
       data: {
         donorId: matchingDonor ? matchingDonor.id : null,
-        donorName: dto.donorName.trim(),
-        donorPhone: dto.donorPhone.trim(),
-        bloodGroup: toPrismaBloodGroup(dto.bloodGroup),
-        appointmentDate: new Date(dto.appointmentDate),
+        bloodRequestId: dto.bloodRequestId || null,
+        donorName: resolvedName,
+        donorPhone: resolvedPhone,
+        bloodGroup: resolvedGroup,
+        appointmentDate: parsedDate,
         appointmentTime: dto.appointmentTime.trim(),
         location: dto.location.trim(),
-        status: toPrismaAppointmentStatus('Scheduled'),
-        notes: (dto as any).notes?.trim() || null,
+        status: toPrismaAppointmentStatus(dto.status || 'Scheduled'),
+        notes: dto.notes?.trim() || null,
       },
     });
 
     return {
       id: record.id,
+      donorId: record.donorId,
+      bloodRequestId: record.bloodRequestId,
       donorName: record.donorName,
       donorPhone: record.donorPhone,
       bloodGroup: fromPrismaBloodGroup(record.bloodGroup),
@@ -181,15 +329,110 @@ export class AppointmentsService {
     };
   }
 
-  async updateAppointmentStatus(id: string, status: string) {
+  async updateAppointment(
+    id: string,
+    dto: {
+      appointmentDate?: string;
+      appointmentTime?: string;
+      location?: string;
+      status?: string;
+      bloodRequestId?: string | null;
+      notes?: string | null;
+    }
+  ) {
     const isDbConnected = await checkDatabaseConnection();
     if (!isDbConnected) {
-      throw new ServiceUnavailableError('Database is offline. Unable to update appointment status.');
+      throw new ServiceUnavailableError('Database is offline. Unable to update appointment.');
     }
 
     const existing = await prisma.appointment.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundError(`Appointment with ID ${id} not found.`);
+    }
+
+    const nextDate = dto.appointmentDate ? new Date(dto.appointmentDate) : existing.appointmentDate;
+    if (Number.isNaN(nextDate.getTime())) {
+      throw new BadRequestError('Invalid appointment date.');
+    }
+    const nextTime = dto.appointmentTime ? dto.appointmentTime.trim() : existing.appointmentTime;
+    const nextStatus = dto.status ? toPrismaAppointmentStatus(dto.status) : existing.status;
+
+    if (
+      (dto.appointmentDate || dto.appointmentTime) &&
+      (nextStatus === AppointmentStatus.SCHEDULED || nextStatus === AppointmentStatus.CONFIRMED)
+    ) {
+      await this.ensureNoConflict({
+        appointmentDate: nextDate,
+        appointmentTime: nextTime,
+        donorId: existing.donorId,
+        donorPhone: existing.donorPhone,
+        excludeId: id,
+      });
+    }
+
+    if (dto.bloodRequestId) {
+      const reqRecord = await prisma.bloodRequest.findUnique({ where: { id: dto.bloodRequestId } });
+      if (!reqRecord) {
+        throw new NotFoundError(`Blood request with ID ${dto.bloodRequestId} not found.`);
+      }
+    }
+
+    const updated = await prisma.appointment.update({
+      where: { id },
+      data: {
+        appointmentDate: nextDate,
+        appointmentTime: nextTime,
+        ...(dto.location ? { location: dto.location.trim() } : {}),
+        ...(dto.status ? { status: nextStatus } : {}),
+        ...(dto.bloodRequestId !== undefined ? { bloodRequestId: dto.bloodRequestId || null } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
+      },
+    });
+
+    return {
+      id: updated.id,
+      donorId: updated.donorId,
+      bloodRequestId: updated.bloodRequestId,
+      donorName: updated.donorName,
+      donorPhone: updated.donorPhone,
+      bloodGroup: fromPrismaBloodGroup(updated.bloodGroup),
+      appointmentDate: updated.appointmentDate.toISOString().split('T')[0],
+      appointmentTime: updated.appointmentTime,
+      location: updated.location,
+      status: fromPrismaAppointmentStatus(updated.status),
+      notes: updated.notes,
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  }
+
+  async updateAppointmentStatus(id: string, status: string, currentUser: AuthenticatedUser) {
+    const isDbConnected = await checkDatabaseConnection();
+    if (!isDbConnected) {
+      throw new ServiceUnavailableError('Database is offline. Unable to update appointment status.');
+    }
+
+    const existing = await prisma.appointment.findUnique({
+      where: { id },
+      include: { donor: { select: { userId: true } } },
+    });
+    if (!existing) {
+      throw new NotFoundError(`Appointment with ID ${id} not found.`);
+    }
+
+    const isStaffOrAdmin = ADMIN_STAFF_ROLES.includes(currentUser.role);
+    if (!isStaffOrAdmin) {
+      const userRecord = await prisma.user.findUnique({
+        where: { id: currentUser.id },
+        select: { phone: true },
+      });
+      const ownsByDonor = Boolean(existing.donor?.userId && existing.donor.userId === currentUser.id);
+      const ownsByPhone = Boolean(userRecord?.phone && userRecord.phone === existing.donorPhone);
+      if (!ownsByDonor && !ownsByPhone) {
+        throw new ForbiddenError('You do not have permission to update this appointment.');
+      }
+      if (status !== 'Cancelled') {
+        throw new ForbiddenError('Members can only cancel their own appointments.');
+      }
     }
 
     const updated = await prisma.appointment.update({
@@ -201,6 +444,8 @@ export class AppointmentsService {
 
     return {
       id: updated.id,
+      donorId: updated.donorId,
+      bloodRequestId: updated.bloodRequestId,
       donorName: updated.donorName,
       donorPhone: updated.donorPhone,
       bloodGroup: fromPrismaBloodGroup(updated.bloodGroup),

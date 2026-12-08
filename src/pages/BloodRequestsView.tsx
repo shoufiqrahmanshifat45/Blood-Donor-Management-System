@@ -13,22 +13,34 @@ import {
   Check,
   X,
   Droplet,
+  UserCheck,
+  MessageSquare,
+  Trash2,
+  Eye,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { BloodRequestItem, BloodGroup, RequestUrgency } from '../types/api';
+import { DetailedDonor } from '../data/mockData';
 import { useNotification } from '../context/NotificationContext';
+import { useAuth } from '../context/AuthContext';
 
 interface BloodRequestsViewProps {
   onFindDonor?: (bloodGroup: string) => void;
+  onDataChange?: () => void;
 }
 
-export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDonor }) => {
-  const { success, error, info } = useNotification();
+export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDonor, onDataChange }) => {
+  const { success, error } = useNotification();
+  const { user } = useAuth();
+  const canManage = Boolean(
+    user && ['ADMIN', 'SUPER_ADMIN', 'STAFF', 'HOSPITAL_COORDINATOR'].includes(user.role)
+  );
   const [requests, setRequests] = useState<BloodRequestItem[]>([]);
+  const [donors, setDonors] = useState<DetailedDonor[]>([]);
   const [loading, setLoading] = useState(true);
 
   // Filter Tabs
-  const [activeTab, setActiveTab] = useState<'all' | 'urgent' | 'fulfilled'>('all');
+  const [activeTab, setActiveTab] = useState<'all' | 'urgent' | 'pending' | 'fulfilled' | 'cancelled'>('all');
   const [search, setSearch] = useState('');
   const [selectedGroup, setSelectedGroup] = useState<string>('ALL');
 
@@ -43,13 +55,26 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Admin Action Modals
+  const [detailTarget, setDetailTarget] = useState<BloodRequestItem | null>(null);
+  const [assignTarget, setAssignTarget] = useState<BloodRequestItem | null>(null);
+  const [selectedDonorId, setSelectedDonorId] = useState('');
+  const [msgTarget, setMsgTarget] = useState<BloodRequestItem | null>(null);
+  const [msgTitle, setMsgTitle] = useState('');
+  const [msgBody, setMsgBody] = useState('');
+  const [msgRecipientTarget, setMsgRecipientTarget] = useState<'REQUESTER' | 'ASSIGNED_DONOR' | 'BOTH'>('REQUESTER');
+
   const bloodGroups = ['ALL', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
   const loadRequests = async () => {
     setLoading(true);
     try {
-      const data = await api.getRecentRequests();
-      setRequests(data);
+      const res = await api.getBloodRequests({ limit: 50 });
+      setRequests(res.requests);
+      if (canManage) {
+        const donorRes = await api.searchDonors({ limit: 100 });
+        setDonors(donorRes.donors);
+      }
     } catch {
       setRequests([]);
     } finally {
@@ -89,7 +114,8 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
       setHospital('');
       setContactPhone('');
       setNotes('');
-      loadRequests();
+      await loadRequests();
+      onDataChange?.();
     } catch (err) {
       error('Failed to create request', (err as Error).message);
     } finally {
@@ -97,13 +123,70 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
     }
   };
 
-  const handleStatusChange = async (id: string, newStatus: 'Fulfilled' | 'Cancelled') => {
+  const handleStatusChange = async (id: string, newStatus: RequestUrgency) => {
     try {
       await api.updateBloodRequestStatus(id, newStatus);
       success('Status Updated', `Request marked as ${newStatus}.`);
-      loadRequests();
+      await loadRequests();
+      onDataChange?.();
     } catch (err) {
       error('Update Failed', (err as Error).message);
+    }
+  };
+
+  const handleAssignDonor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!assignTarget) return;
+    setIsSubmitting(true);
+    try {
+      await api.updateBloodRequest(assignTarget.id, {
+        assignedDonorId: selectedDonorId || null,
+      });
+      success(
+        'Donor Assignment Saved',
+        selectedDonorId ? 'Donor assigned to blood request.' : 'Donor assignment cleared.'
+      );
+      setAssignTarget(null);
+      await loadRequests();
+      onDataChange?.();
+    } catch (err) {
+      error('Assignment Failed', (err as Error).message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSendRequestMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msgTarget || !msgTitle.trim() || !msgBody.trim()) return;
+    setIsSubmitting(true);
+    try {
+      const res = await api.sendBloodRequestMessage({
+        bloodRequestId: msgTarget.id,
+        title: msgTitle.trim(),
+        message: msgBody.trim(),
+        target: msgRecipientTarget,
+      });
+      success('Communication Recorded', res.message);
+      setMsgTarget(null);
+      setMsgTitle('');
+      setMsgBody('');
+    } catch (err) {
+      error('Message Failed', (err as Error).message);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleDeleteRequest = async (reqItem: BloodRequestItem) => {
+    if (!confirm(`Delete blood request for ${reqItem.patientName} at ${reqItem.hospital}?`)) return;
+    try {
+      await api.deleteBloodRequest(reqItem.id);
+      success('Request Deleted', 'Blood request removed.');
+      await loadRequests();
+      onDataChange?.();
+    } catch (err) {
+      error('Delete Failed', (err as Error).message);
     }
   };
 
@@ -114,6 +197,10 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
         ? true
         : activeTab === 'urgent'
         ? r.urgency === 'Urgent'
+        : activeTab === 'pending'
+        ? r.urgency === 'Pending'
+        : activeTab === 'cancelled'
+        ? r.urgency === 'Cancelled'
         : r.urgency === 'Fulfilled';
 
     const matchesSearch =
@@ -211,6 +298,16 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
               <span className="w-2 h-2 rounded-full bg-red-400 animate-ping" />
             </button>
             <button
+              onClick={() => setActiveTab('pending')}
+              className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'pending'
+                  ? 'bg-white dark:bg-[#0c1527] text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Pending
+            </button>
+            <button
               onClick={() => setActiveTab('fulfilled')}
               className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
                 activeTab === 'fulfilled'
@@ -219,6 +316,16 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
               }`}
             >
               Fulfilled Archive
+            </button>
+            <button
+              onClick={() => setActiveTab('cancelled')}
+              className={`flex-1 sm:flex-none px-4 py-1.5 rounded-lg text-xs font-bold transition-all ${
+                activeTab === 'cancelled'
+                  ? 'bg-white dark:bg-[#0c1527] text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              Cancelled
             </button>
           </div>
 
@@ -333,6 +440,12 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
                       {r.contactPhone}
                     </a>
                   </div>
+                  {r.assignedDonor && (
+                    <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-semibold">
+                      <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                      <span>Assigned: {r.assignedDonor.name} ({r.assignedDonor.bloodGroup})</span>
+                    </div>
+                  )}
                   {r.notes && (
                     <p className="text-[11px] text-slate-400 bg-slate-50 dark:bg-slate-800/40 p-2 rounded-xl mt-1">
                       "{r.notes}"
@@ -341,29 +454,74 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
                 </div>
 
                 {/* Card Actions */}
-                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center gap-2">
-                  {!isFulfilled ? (
+                <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center gap-1.5">
+                  <button
+                    onClick={() => setDetailTarget(r)}
+                    className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200"
+                    title="View Full Request Details"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
+                  {canManage && !isFulfilled && r.urgency !== 'Cancelled' && (
                     <>
                       <button
                         onClick={() => handleStatusChange(r.id, 'Fulfilled')}
-                        className="flex-1 py-1.5 px-3 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition-colors flex items-center justify-center gap-1.5 border border-emerald-200/50"
+                        className="flex-1 py-1.5 px-2.5 rounded-xl text-xs font-semibold bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition-colors flex items-center justify-center gap-1 border border-emerald-200/50"
                       >
                         <Check className="w-3.5 h-3.5" />
                         <span>Fulfill</span>
                       </button>
-                      {onFindDonor && (
-                        <button
-                          onClick={() => onFindDonor(r.bloodGroup)}
-                          className="custom-accent-btn py-1.5 px-3 rounded-xl text-xs font-semibold bg-[#ef4444] text-white hover:bg-red-600 transition-colors shadow-2xs"
-                        >
-                          Find {r.bloodGroup}
-                        </button>
-                      )}
+                      <button
+                        onClick={() => {
+                          setAssignTarget(r);
+                          setSelectedDonorId(r.assignedDonorId || '');
+                        }}
+                        className="py-1.5 px-2.5 rounded-xl text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 hover:bg-blue-100"
+                        title="Assign Matching Donor"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => {
+                          setMsgTarget(r);
+                          setMsgTitle(`RedPulse Update: ${r.patientName} (${r.bloodGroup})`);
+                          setMsgBody('');
+                        }}
+                        className="py-1.5 px-2.5 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-400 hover:bg-indigo-100"
+                        title="Send Request Communication"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        onClick={() => handleStatusChange(r.id, 'Cancelled')}
+                        className="p-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 hover:bg-amber-100"
+                        title="Cancel Request"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
                     </>
-                  ) : (
-                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1 w-full justify-center py-1">
+                  )}
+                  {onFindDonor && !isFulfilled && (
+                    <button
+                      onClick={() => onFindDonor(r.bloodGroup)}
+                      className="custom-accent-btn py-1.5 px-3 rounded-xl text-xs font-semibold bg-[#ef4444] text-white hover:bg-red-600 transition-colors shadow-2xs"
+                    >
+                      Find {r.bloodGroup}
+                    </button>
+                  )}
+                  {isFulfilled && (
+                    <span className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1 flex-1 justify-center py-1">
                       <CheckCircle className="w-4 h-4" /> Fulfilled & Verified
                     </span>
+                  )}
+                  {canManage && (
+                    <button
+                      onClick={() => handleDeleteRequest(r)}
+                      className="p-1.5 rounded-lg text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                      title="Delete Request"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   )}
                 </div>
               </div>
@@ -510,6 +668,112 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
                   className="custom-accent-btn px-5 py-2 rounded-xl text-xs font-semibold bg-[#ef4444] text-white shadow-md shadow-red-500/25 hover:bg-red-600 transition-colors disabled:opacity-50"
                 >
                   {isSubmitting ? 'Posting...' : 'Dispatch Request'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Request Details Modal */}
+      {detailTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-[#0f172a] w-full max-w-md rounded-2xl border border-slate-100 dark:border-slate-800 shadow-2xl p-6 text-xs space-y-3">
+            <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
+              <h3 className="font-bold text-base text-slate-900 dark:text-white">Blood Request Details</h3>
+              <button onClick={() => setDetailTarget(null)} className="p-1 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800">
+                <X className="w-4 h-4 text-slate-500" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><p className="text-slate-400">Patient</p><p className="font-bold text-slate-900 dark:text-white">{detailTarget.patientName}</p></div>
+              <div><p className="text-slate-400">Blood Group & Units</p><p className="font-bold text-red-600">{detailTarget.bloodGroup} · {detailTarget.fulfilledUnits ?? 0}/{detailTarget.units} unit(s)</p></div>
+              <div className="col-span-2"><p className="text-slate-400">Hospital</p><p className="font-semibold text-slate-800 dark:text-slate-200">{detailTarget.hospital}</p></div>
+              <div><p className="text-slate-400">Contact Phone</p><p className="font-semibold text-slate-800 dark:text-slate-200">{detailTarget.contactPhone}</p></div>
+              <div><p className="text-slate-400">Status</p><p className="font-bold">{detailTarget.urgency}</p></div>
+              <div className="col-span-2"><p className="text-slate-400">Assigned Donor</p><p className="font-semibold">{detailTarget.assignedDonor ? `${detailTarget.assignedDonor.name} (${detailTarget.assignedDonor.phone})` : 'None assigned yet'}</p></div>
+              {detailTarget.notes && <div className="col-span-2"><p className="text-slate-400">Notes</p><p className="text-slate-600 dark:text-slate-300">{detailTarget.notes}</p></div>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Assign Donor Modal */}
+      {assignTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-[#0f172a] w-full max-w-md rounded-2xl border border-slate-100 dark:border-slate-800 shadow-2xl p-6 text-xs">
+            <h3 className="font-bold text-base text-slate-900 dark:text-white">Assign Donor to {assignTarget.patientName}</h3>
+            <p className="text-slate-400 mt-0.5">Required: {assignTarget.bloodGroup} ({assignTarget.units} unit(s))</p>
+            <form onSubmit={handleAssignDonor} className="mt-4 space-y-3">
+              <select
+                value={selectedDonorId}
+                onChange={(e) => setSelectedDonorId(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+              >
+                <option value="">-- Unassign / Clear --</option>
+                {donors
+                  .filter((d) => d.isAvailable !== false && d.status !== 'Ineligible')
+                  .sort((a, b) => (a.bloodGroup === assignTarget.bloodGroup ? -1 : b.bloodGroup === assignTarget.bloodGroup ? 1 : 0))
+                  .map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name} ({d.bloodGroup}) · {d.district} [{d.phone}]
+                    </option>
+                  ))}
+              </select>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setAssignTarget(null)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold">Cancel</button>
+                <button type="submit" disabled={isSubmitting} className="px-4 py-2 rounded-xl bg-blue-600 text-white font-semibold disabled:opacity-60">
+                  {isSubmitting ? 'Saving...' : 'Save Assignment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Request Communication Modal */}
+      {msgTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-[#0f172a] w-full max-w-md rounded-2xl border border-slate-100 dark:border-slate-800 shadow-2xl p-6 text-xs">
+            <h3 className="font-bold text-base text-slate-900 dark:text-white">Send Blood Request Notification</h3>
+            <p className="text-slate-400 mt-0.5">{msgTarget.patientName} · {msgTarget.hospital}</p>
+            <form onSubmit={handleSendRequestMessage} className="mt-4 space-y-3">
+              <div>
+                <label className="block font-semibold mb-1">Recipient</label>
+                <select
+                  value={msgRecipientTarget}
+                  onChange={(e) => setMsgRecipientTarget(e.target.value as any)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                >
+                  <option value="REQUESTER">Request Coordinator / Requester</option>
+                  {msgTarget.assignedDonorId && <option value="ASSIGNED_DONOR">Assigned Donor</option>}
+                  {msgTarget.assignedDonorId && <option value="BOTH">Both Requester & Assigned Donor</option>}
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Title</label>
+                <input
+                  type="text"
+                  required
+                  value={msgTitle}
+                  onChange={(e) => setMsgTitle(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1">Message</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={msgBody}
+                  onChange={(e) => setMsgBody(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 resize-none"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setMsgTarget(null)} className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 font-semibold">Cancel</button>
+                <button type="submit" disabled={isSubmitting} className="px-4 py-2 rounded-xl bg-indigo-600 text-white font-semibold disabled:opacity-60">
+                  {isSubmitting ? 'Sending...' : 'Send Notification'}
                 </button>
               </div>
             </form>

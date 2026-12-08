@@ -38,7 +38,22 @@ export class DonorsService {
       throw new ServiceUnavailableError('Database service unavailable.');
     }
 
-    const where: any = {};
+    const isPrivileged = Boolean(
+      currentUser &&
+      ([Role.ADMIN, Role.SUPER_ADMIN, Role.STAFF, Role.HOSPITAL_COORDINATOR] as Role[]).includes(currentUser.role)
+    );
+
+    const where: any = {
+      isDeleted: false,
+      AND: [
+        {
+          OR: [
+            { userId: null },
+            { user: { is: { role: { notIn: [Role.ADMIN, Role.SUPER_ADMIN] } } } },
+          ],
+        },
+      ],
+    };
     if (query.bloodGroup && query.bloodGroup !== 'ALL') {
       where.bloodGroup = toPrismaBloodGroup(query.bloodGroup);
     }
@@ -55,12 +70,16 @@ export class DonorsService {
       where.isAvailable = query.isAvailable;
     }
     if (query.search) {
-      where.OR = [
+      const searchOr: any[] = [
         { name: { contains: query.search, mode: 'insensitive' } },
         { phone: { contains: query.search } },
         { district: { contains: query.search, mode: 'insensitive' } },
         { thana: { contains: query.search, mode: 'insensitive' } },
       ];
+      if (isPrivileged) {
+        searchOr.push({ email: { contains: query.search, mode: 'insensitive' } });
+      }
+      where.AND.push({ OR: searchOr });
     }
 
     const page = query.page || 1;
@@ -84,6 +103,7 @@ export class DonorsService {
           email: true,
           district: true,
           thana: true,
+          address: true,
           lastDonationDate: true,
           totalDonations: true,
           status: true,
@@ -91,15 +111,12 @@ export class DonorsService {
           readyForEmergency: true,
           weightKg: true,
           nextEligibleDate: true,
+          ineligibilityReason: true,
           createdAt: true,
         },
       }),
       prisma.donor.count({ where }),
     ]);
-
-    const isPrivileged =
-      currentUser &&
-      ([Role.ADMIN, Role.SUPER_ADMIN, Role.STAFF, Role.HOSPITAL_COORDINATOR] as Role[]).includes(currentUser.role);
 
     return {
       donors: donors.map((d) => ({
@@ -113,6 +130,7 @@ export class DonorsService {
         email: isPrivileged ? d.email : maskEmail(d.email),
         district: d.district,
         thana: d.thana,
+        address: isPrivileged ? d.address : null,
         lastDonationDate: d.lastDonationDate ? d.lastDonationDate.toISOString() : null,
         totalDonations: d.totalDonations,
         status: fromPrismaDonorStatus(d.status),
@@ -120,6 +138,7 @@ export class DonorsService {
         readyForEmergency: d.readyForEmergency,
         weightKg: d.weightKg,
         nextEligibleDate: d.nextEligibleDate ? d.nextEligibleDate.toISOString() : null,
+        ineligibilityReason: isPrivileged ? d.ineligibilityReason : null,
         createdAt: d.createdAt.toISOString(),
       })),
       pagination: {
@@ -165,7 +184,7 @@ export class DonorsService {
       },
     });
 
-    if (!d) {
+    if (!d || d.isDeleted) {
       throw new NotFoundError(`Donor with ID ${id} not found.`);
     }
 
@@ -220,16 +239,21 @@ export class DonorsService {
       throw new ServiceUnavailableError('Database service unavailable. Cannot persist donor.');
     }
 
+    const isAdminOrStaff = Boolean(
+      currentUser &&
+      ([Role.ADMIN, Role.SUPER_ADMIN, Role.STAFF, Role.HOSPITAL_COORDINATOR] as Role[]).includes(currentUser.role)
+    );
+
     // Check unique phone number
     const existingPhone = await prisma.donor.findUnique({
       where: { phone: data.phone.trim() },
     });
     if (existingPhone) {
-      if (currentUser && existingPhone.userId === currentUser.id) {
+      if (!isAdminOrStaff && currentUser && existingPhone.userId === currentUser.id) {
         throw new ConflictError('You already have an active donor profile with this phone number. You can update it in your profile settings.');
       }
-      // If the donor profile was registered as a guest (userId is null) and current user has no profile
-      if (currentUser && !existingPhone.userId) {
+      // If the donor profile was registered as a guest (userId is null) and a non-admin member claims it
+      if (!isAdminOrStaff && currentUser && !existingPhone.userId) {
         const userHasDonor = await prisma.donor.findUnique({ where: { userId: currentUser.id } });
         if (!userHasDonor) {
           const updated = await prisma.donor.update({
@@ -273,9 +297,9 @@ export class DonorsService {
       throw new ConflictError('A donor profile with this phone number already exists.');
     }
 
-    // Check if current user already has a donor profile
+    // Check if non-admin member already has a linked donor profile; admins create independent walk-in donor records
     let userIdToLink: string | null = null;
-    if (currentUser) {
+    if (currentUser && !isAdminOrStaff) {
       const existingProfile = await prisma.donor.findUnique({
         where: { userId: currentUser.id },
       });
@@ -429,18 +453,60 @@ export class DonorsService {
     };
   }
 
-  async deleteDonor(id: string) {
+  async deleteDonor(id: string, currentUser: AuthenticatedUser) {
     const isDbConnected = await checkDatabaseConnection();
     if (!isDbConnected) {
       throw new ServiceUnavailableError('Database unavailable.');
     }
 
-    const existing = await prisma.donor.findUnique({ where: { id } });
-    if (!existing) {
+    const existing = await prisma.donor.findUnique({
+      where: { id },
+      include: {
+        user: { select: { role: true } },
+        _count: {
+          select: {
+            donations: true,
+            appointments: true,
+            assignedRequests: true,
+          },
+        },
+      },
+    });
+    if (!existing || existing.isDeleted) {
       throw new NotFoundError(`Donor with ID ${id} not found.`);
     }
 
+    // Protect Admin/Super Admin linked profiles from accidental deletion
+    if (existing.user && (existing.user.role === Role.ADMIN || existing.user.role === Role.SUPER_ADMIN)) {
+      throw new ForbiddenError('Donor records linked to Admin or Super Admin accounts cannot be deleted.');
+    }
+
+    const hasHistory =
+      existing._count.donations > 0 ||
+      existing._count.appointments > 0 ||
+      existing._count.assignedRequests > 0;
+
+    if (hasHistory) {
+      await prisma.donor.update({
+        where: { id },
+        data: {
+          isDeleted: true,
+          deletedAt: new Date(),
+          deletedById: currentUser.id,
+          isAvailable: false,
+          readyForEmergency: false,
+        },
+      });
+      return {
+        softDeleted: true,
+        message: 'Donor profile archived safely (soft-deleted) while preserving historical donation and appointment records.',
+      };
+    }
+
     await prisma.donor.delete({ where: { id } });
-    return { message: 'Donor profile deleted successfully.' };
+    return {
+      softDeleted: false,
+      message: 'Donor profile deleted successfully.',
+    };
   }
 }

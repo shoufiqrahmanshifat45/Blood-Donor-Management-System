@@ -9,6 +9,7 @@ import {
   fromPrismaUrgency,
 } from '../types/shared.js';
 import {
+  BadRequestError,
   ForbiddenError,
   NotFoundError,
   ServiceUnavailableError,
@@ -21,6 +22,7 @@ export class BloodRequestsService {
     bloodGroup?: string;
     hospital?: string;
     requesterId?: string;
+    search?: string;
     page?: number;
     limit?: number;
   }) {
@@ -42,6 +44,13 @@ export class BloodRequestsService {
     if (query.requesterId) {
       where.requesterId = query.requesterId;
     }
+    if (query.search) {
+      where.OR = [
+        { patientName: { contains: query.search, mode: 'insensitive' } },
+        { hospital: { contains: query.search, mode: 'insensitive' } },
+        { contactPhone: { contains: query.search } },
+      ];
+    }
 
     const page = query.page || 1;
     const limit = query.limit || 20;
@@ -56,6 +65,9 @@ export class BloodRequestsService {
         include: {
           requester: {
             select: { id: true, name: true, role: true },
+          },
+          assignedDonor: {
+            select: { id: true, name: true, bloodGroup: true, phone: true },
           },
         },
       }),
@@ -75,6 +87,13 @@ export class BloodRequestsService {
         contactName: r.contactName,
         requiredDate: r.requiredDate ? r.requiredDate.toISOString() : null,
         fulfilledUnits: r.fulfilledUnits,
+        assignedDonorId: r.assignedDonorId,
+        assignedDonor: r.assignedDonor
+          ? {
+              ...r.assignedDonor,
+              bloodGroup: fromPrismaBloodGroup(r.assignedDonor.bloodGroup),
+            }
+          : null,
         requester: r.requester,
         notes: r.notes,
         createdAt: r.createdAt.toISOString(),
@@ -201,6 +220,16 @@ export class BloodRequestsService {
       throw new ForbiddenError('You do not have permission to modify this blood request.');
     }
 
+    if (dto.assignedDonorId) {
+      const donor = await prisma.donor.findUnique({ where: { id: dto.assignedDonorId } });
+      if (!donor || donor.isDeleted) {
+        throw new NotFoundError(`Donor with ID ${dto.assignedDonorId} not found.`);
+      }
+      if (!donor.isAvailable || donor.status === 'INELIGIBLE') {
+        throw new BadRequestError(`Donor ${donor.name} is currently unavailable or medically ineligible.`);
+      }
+    }
+
     const updated = await prisma.bloodRequest.update({
       where: { id },
       data: {
@@ -214,6 +243,12 @@ export class BloodRequestsService {
         ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
         ...(dto.fulfilledUnits !== undefined ? { fulfilledUnits: dto.fulfilledUnits } : {}),
         ...(dto.urgency ? { urgency: toPrismaUrgency(dto.urgency) } : {}),
+        ...(dto.assignedDonorId !== undefined ? { assignedDonorId: dto.assignedDonorId || null } : {}),
+      },
+      include: {
+        assignedDonor: {
+          select: { id: true, name: true, bloodGroup: true, phone: true },
+        },
       },
     });
 
@@ -227,12 +262,19 @@ export class BloodRequestsService {
       contactPhone: updated.contactPhone,
       contactName: updated.contactName,
       fulfilledUnits: updated.fulfilledUnits,
+      assignedDonorId: updated.assignedDonorId,
+      assignedDonor: updated.assignedDonor
+        ? {
+            ...updated.assignedDonor,
+            bloodGroup: fromPrismaBloodGroup(updated.assignedDonor.bloodGroup),
+          }
+        : null,
       notes: updated.notes,
       updatedAt: updated.updatedAt.toISOString(),
     };
   }
 
-  async updateRequestStatus(id: string, status: string, currentUser?: AuthenticatedUser) {
+  async updateRequestStatus(id: string, status: string, currentUser: AuthenticatedUser) {
     const isDbConnected = await checkDatabaseConnection();
     if (!isDbConnected) {
       throw new ServiceUnavailableError('Database is offline. Unable to update blood request status.');
@@ -243,18 +285,15 @@ export class BloodRequestsService {
       throw new NotFoundError(`Blood request with ID ${id} not found.`);
     }
 
-    // Authorization: if user is logged in, verify permissions
-    if (currentUser) {
-      const isStaffOrAdmin =
-        currentUser.role === Role.ADMIN ||
-        currentUser.role === Role.SUPER_ADMIN ||
-        currentUser.role === Role.STAFF ||
-        currentUser.role === Role.HOSPITAL_COORDINATOR;
-      const isOwner = existing.requesterId === currentUser.id;
+    const isStaffOrAdmin =
+      currentUser.role === Role.ADMIN ||
+      currentUser.role === Role.SUPER_ADMIN ||
+      currentUser.role === Role.STAFF ||
+      currentUser.role === Role.HOSPITAL_COORDINATOR;
+    const isOwner = existing.requesterId === currentUser.id;
 
-      if (!isStaffOrAdmin && !isOwner) {
-        throw new ForbiddenError('You do not have permission to change the status of this blood request.');
-      }
+    if (!isStaffOrAdmin && !isOwner) {
+      throw new ForbiddenError('You do not have permission to change the status of this blood request.');
     }
 
     const updated = await prisma.bloodRequest.update({

@@ -129,6 +129,65 @@ export class NotificationService {
   }
 
   /**
+   * Dispatch a direct operational email to a donor or coordinator when Resend API is configured.
+   * Never reports delivered=true unless the provider API confirms delivery.
+   */
+  async sendDirectEmail(
+    recipientEmail: string,
+    subject: string,
+    textBody: string
+  ): Promise<{ delivered: boolean; provider: string; message: string }> {
+    const status = this.getProviderStatus();
+    const masked = this.maskEmail(recipientEmail);
+    const resendApiKey = process.env.RESEND_API_KEY?.trim();
+    const emailFrom = process.env.EMAIL_FROM?.trim();
+
+    if (status.configured && resendApiKey && emailFrom) {
+      try {
+        const res = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: emailFrom,
+            to: [recipientEmail],
+            subject,
+            text: textBody,
+          }),
+        });
+
+        if (res.ok) {
+          return {
+            delivered: true,
+            provider: 'Resend API',
+            message: `Email delivered to ${masked} via Resend API.`,
+          };
+        }
+
+        return {
+          delivered: false,
+          provider: 'Resend API (Failed)',
+          message: `Email provider returned status ${res.status} for ${masked}. Message was stored in-app.`,
+        };
+      } catch {
+        return {
+          delivered: false,
+          provider: 'Resend API (Unavailable)',
+          message: `Email provider unreachable for ${masked}. Message was stored in-app.`,
+        };
+      }
+    }
+
+    return {
+      delivered: false,
+      provider: status.provider,
+      message: `Live email provider is not configured (${status.provider}). Message saved in RedPulse notification log only.`,
+    };
+  }
+
+  /**
    * Mask email for secure privacy and display (e.g. sh***t@example.com)
    */
   maskEmail(email: string): string {

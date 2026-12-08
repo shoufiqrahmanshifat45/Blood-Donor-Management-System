@@ -56,9 +56,16 @@ enum RequestUrgency {
 
 enum AppointmentStatus {
   SCHEDULED @map("Scheduled")
+  CONFIRMED @map("Confirmed")
   COMPLETED @map("Completed")
   CANCELLED @map("Cancelled")
   NO_SHOW   @map("NoShow")
+}
+
+enum DonationStatus {
+  COMPLETED @map("Completed")
+  PENDING   @map("Pending")
+  CANCELLED @map("Cancelled")
 }
 
 enum StockStatus {
@@ -73,6 +80,8 @@ enum NotificationType {
   DONATION_REMINDER
   APPOINTMENT
   STOCK_ALERT
+  DONOR_MESSAGE
+  REQUEST_MESSAGE
 }
 
 enum VerificationPurpose {
@@ -261,9 +270,13 @@ model Donor {
   weightKg            Float?
   nextEligibleDate    DateTime?       // Clinical cooldown (e.g. 90-120 days post donation)
   ineligibilityReason String?         // Reason for medical deferral if ineligible
-  
+  isDeleted           Boolean         @default(false)
+  deletedAt           DateTime?
+  deletedById         String?
+
   donations           BloodDonation[]
   appointments        Appointment[]
+  assignedRequests    BloodRequest[]  @relation("AssignedBloodRequests")
   createdAt           DateTime        @default(now())
   updatedAt           DateTime        @updatedAt
 
@@ -271,30 +284,35 @@ model Donor {
   @@index([district, thana])
   @@index([districtId, upazilaId])
   @@index([status, isAvailable])
+  @@index([isDeleted])
   @@index([phone])
   @@map("donors")
 }
 
 /// Blood donation records linking donors, requests, and verification staff
 model BloodDonation {
-  id             String        @id @default(uuid())
+  id             String         @id @default(uuid())
   donorId        String
-  donor          Donor         @relation(fields: [donorId], references: [id], onDelete: Cascade)
+  donor          Donor          @relation(fields: [donorId], references: [id], onDelete: Cascade)
   bloodRequestId String?
-  bloodRequest   BloodRequest? @relation(fields: [bloodRequestId], references: [id], onDelete: SetNull)
+  bloodRequest   BloodRequest?  @relation(fields: [bloodRequestId], references: [id], onDelete: SetNull)
+  appointmentId  String?        @unique
+  appointment    Appointment?   @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
   bloodGroup     BloodGroup
-  units          Int           @default(1)
-  donationDate   DateTime      @default(now())
+  units          Int            @default(1)
+  status         DonationStatus @default(COMPLETED)
+  donationDate   DateTime       @default(now())
   location       String
   verifiedById   String?
-  verifiedBy     User?         @relation("VerifiedDonations", fields: [verifiedById], references: [id], onDelete: SetNull)
+  verifiedBy     User?          @relation("VerifiedDonations", fields: [verifiedById], references: [id], onDelete: SetNull)
   notes          String?
-  createdAt      DateTime      @default(now())
+  createdAt      DateTime       @default(now())
 
   @@index([donorId])
   @@index([bloodRequestId])
   @@index([bloodGroup])
   @@index([donationDate])
+  @@index([status])
   @@map("blood_donations")
 }
 
@@ -312,26 +330,30 @@ model BloodStock {
 
 /// Blood requests from hospitals or emergency patients
 model BloodRequest {
-  id             String          @id @default(uuid())
-  patientName    String
-  hospital       String
-  bloodGroup     BloodGroup
-  units          Int             @default(1)
-  urgency        RequestUrgency  @default(URGENT)
-  contactPhone   String
-  contactName    String?
-  notes          String?
-  requiredDate   DateTime?
-  fulfilledUnits Int             @default(0)
-  requesterId    String?
-  requester      User?           @relation("UserBloodRequests", fields: [requesterId], references: [id], onDelete: SetNull)
-  donations      BloodDonation[]
-  createdAt      DateTime        @default(now())
-  updatedAt      DateTime        @updatedAt
+  id              String          @id @default(uuid())
+  patientName     String
+  hospital        String
+  bloodGroup      BloodGroup
+  units           Int             @default(1)
+  urgency         RequestUrgency  @default(URGENT)
+  contactPhone    String
+  contactName     String?
+  notes           String?
+  requiredDate    DateTime?
+  fulfilledUnits  Int             @default(0)
+  requesterId     String?
+  requester       User?           @relation("UserBloodRequests", fields: [requesterId], references: [id], onDelete: SetNull)
+  assignedDonorId String?
+  assignedDonor   Donor?          @relation("AssignedBloodRequests", fields: [assignedDonorId], references: [id], onDelete: SetNull)
+  donations       BloodDonation[]
+  appointments    Appointment[]   @relation("BloodRequestAppointments")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   @@index([urgency])
   @@index([bloodGroup])
   @@index([hospital])
+  @@index([assignedDonorId])
   @@index([createdAt])
   @@map("blood_requests")
 }
@@ -341,6 +363,8 @@ model Appointment {
   id              String            @id @default(uuid())
   donorId         String?
   donor           Donor?            @relation(fields: [donorId], references: [id], onDelete: SetNull)
+  bloodRequestId  String?
+  bloodRequest    BloodRequest?     @relation("BloodRequestAppointments", fields: [bloodRequestId], references: [id], onDelete: SetNull)
   donorName       String
   donorPhone      String
   bloodGroup      BloodGroup
@@ -349,10 +373,12 @@ model Appointment {
   location        String
   status          AppointmentStatus @default(SCHEDULED)
   notes           String?
+  donation        BloodDonation?
   createdAt       DateTime          @default(now())
   updatedAt       DateTime          @updatedAt
 
   @@index([donorId])
+  @@index([bloodRequestId])
   @@index([appointmentDate])
   @@index([status])
   @@map("appointments")
@@ -363,15 +389,23 @@ model Notification {
   id                String           @id @default(uuid())
   userId            String?
   user              User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  senderId          String?
+  donorId           String?
+  bloodRequestId    String?
+  channel           String           @default("IN_APP")
+  deliveryStatus    String           @default("STORED")
+  recipientLabel    String?
   title             String
   message           String
   type              NotificationType @default(INFO)
   isRead            Boolean          @default(false)
   relatedEntityId   String?
-  relatedEntityType String?          // e.g. "BloodRequest", "Appointment"
+  relatedEntityType String?          // e.g. "BloodRequest", "Appointment", "Donor"
   createdAt         DateTime         @default(now())
 
   @@index([userId])
+  @@index([donorId])
+  @@index([bloodRequestId])
   @@index([isRead])
   @@index([createdAt])
   @@map("notifications")

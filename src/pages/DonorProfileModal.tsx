@@ -39,9 +39,12 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
   if (!initialDonor) return null;
 
   const [currentDonor, setCurrentDonor] = useState<DetailedDonor>(initialDonor);
+  const [donorHistory, setDonorHistory] = useState<{ donations: any[]; appointments: any[] }>({
+    donations: [],
+    appointments: [],
+  });
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const { user } = useAuth();
   const { success, error: notifyError } = useNotification();
 
   // Form edit fields
@@ -53,13 +56,14 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
   const [email, setEmail] = useState(initialDonor.email || '');
   const [district, setDistrict] = useState(initialDonor.district || 'Dhaka');
   const [thana, setThana] = useState(initialDonor.thana || 'Dhanmondi');
+  const [address, setAddress] = useState(initialDonor.address || '');
   const [totalDonations, setTotalDonations] = useState(String(initialDonor.totalDonations ?? 0));
   const [status, setStatus] = useState(initialDonor.status || 'Eligible');
   const [weightKg, setWeightKg] = useState(String(initialDonor.weightKg || 65));
   const [readyForEmergency, setReadyForEmergency] = useState(initialDonor.readyForEmergency ?? true);
-  const [isAvailable, setIsAvailable] = useState(true);
+  const [isAvailable, setIsAvailable] = useState(initialDonor.isAvailable ?? true);
 
-  // Sync state if initialDonor changes
+  // Sync state & load real history if initialDonor changes
   useEffect(() => {
     if (initialDonor) {
       setCurrentDonor(initialDonor);
@@ -71,10 +75,23 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
       setEmail(initialDonor.email || '');
       setDistrict(initialDonor.district || 'Dhaka');
       setThana(initialDonor.thana || 'Dhanmondi');
+      setAddress(initialDonor.address || '');
       setTotalDonations(String(initialDonor.totalDonations ?? 0));
       setStatus(initialDonor.status || 'Eligible');
       setWeightKg(String(initialDonor.weightKg || 65));
       setReadyForEmergency(initialDonor.readyForEmergency ?? true);
+      setIsAvailable(initialDonor.isAvailable ?? true);
+
+      api.getDonorDetails(initialDonor.id).then((details) => {
+        if (details) {
+          setDonorHistory({
+            donations: Array.isArray(details.donations) ? details.donations : [],
+            appointments: Array.isArray(details.appointments) ? details.appointments : [],
+          });
+          if (details.address) setAddress(details.address);
+          if (details.isAvailable !== undefined) setIsAvailable(Boolean(details.isAvailable));
+        }
+      });
     }
   }, [initialDonor]);
 
@@ -106,6 +123,7 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
         email: email.trim() || undefined,
         district,
         thana,
+        address: address.trim() || null,
         totalDonations: donationsNum,
         status: status as any,
         weightKg: weightNum,
@@ -308,6 +326,20 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
                 </div>
               </div>
 
+              {/* Street / Detailed Address */}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  Detailed Address / Area
+                </label>
+                <input
+                  type="text"
+                  value={address}
+                  onChange={(e) => setAddress(e.target.value)}
+                  placeholder="House, Road, Ward, Area"
+                  className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none"
+                />
+              </div>
+
               {/* Lifetime Blood Donation Count & Donor Status */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -465,6 +497,31 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
                     ✓ Weight Qualified ({currentDonor.weightKg ? `${currentDonor.weightKg} kg` : 'Standard'})
                   </span>
                 </div>
+              </div>
+
+              {/* Recent Donations & Appointments History from PostgreSQL */}
+              <div className="p-4 rounded-2xl border border-slate-100 dark:border-slate-800/80 space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
+                  Recorded Donations & Appointments
+                </h4>
+                {donorHistory.donations.length === 0 && donorHistory.appointments.length === 0 ? (
+                  <p className="text-xs text-slate-400">No recorded donations or appointments yet.</p>
+                ) : (
+                  <div className="space-y-2 text-xs">
+                    {donorHistory.donations.map((dn: any) => (
+                      <div key={dn.id} className="flex items-center justify-between p-2 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30">
+                        <span>{dn.units} unit(s) ({dn.bloodGroup}) · {dn.location}</span>
+                        <span className="text-slate-400">{new Date(dn.donationDate).toLocaleDateString()}</span>
+                      </div>
+                    ))}
+                    {donorHistory.appointments.map((ap: any) => (
+                      <div key={ap.id} className="flex items-center justify-between p-2 rounded-xl bg-slate-50 dark:bg-slate-800/40">
+                        <span>Appt: {ap.location} ({ap.status})</span>
+                        <span className="text-slate-400">{new Date(ap.appointmentDate).toLocaleDateString()} · {ap.appointmentTime}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               {/* Informational Medical Notice */}

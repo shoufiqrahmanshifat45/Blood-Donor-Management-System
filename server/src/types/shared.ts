@@ -9,6 +9,7 @@ import {
   DonorStatus as PrismaDonorStatus,
   RequestUrgency as PrismaRequestUrgency,
   AppointmentStatus as PrismaAppointmentStatus,
+  DonationStatus as PrismaDonationStatus,
   StockStatus as PrismaStockStatus,
   Role as PrismaRole,
   NotificationType as PrismaNotificationType,
@@ -18,7 +19,8 @@ export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-'
 export type Gender = 'Male' | 'Female' | 'Other';
 export type BloodStockStatus = 'Good' | 'Low' | 'Critical';
 export type RequestUrgency = 'Urgent' | 'Pending' | 'Fulfilled' | 'Cancelled';
-export type AppointmentStatus = 'Scheduled' | 'Completed' | 'Cancelled';
+export type AppointmentStatus = 'Scheduled' | 'Confirmed' | 'Completed' | 'Cancelled' | 'NoShow';
+export type DonationStatus = 'Completed' | 'Pending' | 'Cancelled';
 export type DonorStatus = 'Eligible' | 'Ineligible' | 'Pending';
 
 export interface Donor {
@@ -139,12 +141,97 @@ export interface CreateBloodRequestDto {
 }
 
 export interface CreateAppointmentDto {
+  donorId?: string;
+  bloodRequestId?: string;
   donorName: string;
   donorPhone: string;
   bloodGroup: BloodGroup;
   appointmentDate: string;
   appointmentTime: string;
   location: string;
+  status?: AppointmentStatus;
+  notes?: string;
+}
+
+export type ReportType =
+  | 'SUMMARY'
+  | 'DONORS'
+  | 'DONATIONS'
+  | 'REQUESTS'
+  | 'INVENTORY'
+  | 'APPOINTMENTS';
+
+export interface ReportExportQuery {
+  reportType: ReportType;
+  startDate?: string;
+  endDate?: string;
+  bloodGroup?: string;
+  status?: string;
+}
+
+export interface ReportExportData {
+  generatedAt: string;
+  generatedBy: {
+    id: string;
+    name: string;
+    role: string;
+  };
+  filters: ReportExportQuery;
+  summary: {
+    totalDonors: number;
+    eligibleDonors: number;
+    availableDonors: number;
+    totalDonations: number;
+    totalDonatedUnits: number;
+    totalRequests: number;
+    urgentRequests: number;
+    pendingRequests: number;
+    fulfilledRequests: number;
+    totalAvailableUnits: number;
+    totalReservedUnits: number;
+    scheduledAppointments: number;
+    confirmedAppointments: number;
+    completedAppointments: number;
+  };
+  donors: Array<{
+    id: string;
+    name: string;
+    bloodGroup: BloodGroup;
+    gender: Gender;
+    age: number;
+    phone: string;
+    district: string;
+    thana: string;
+    totalDonations: number;
+    status: DonorStatus;
+    isAvailable: boolean;
+    lastDonationDate: string | null;
+  }>;
+  donations: Array<{
+    id: string;
+    donorName: string;
+    bloodGroup: BloodGroup;
+    units: number;
+    status: DonationStatus;
+    donationDate: string;
+    location: string;
+    verifiedByName: string | null;
+  }>;
+  requests: Array<{
+    id: string;
+    patientName: string;
+    hospital: string;
+    bloodGroup: BloodGroup;
+    units: number;
+    fulfilledUnits: number;
+    urgency: RequestUrgency;
+    contactPhone: string;
+    assignedDonorName: string | null;
+    createdAt: string;
+  }>;
+  inventory: BloodStockItem[];
+  appointments: AppointmentItem[];
+  donorsByBloodGroup: DonorsByBloodGroupPoint[];
 }
 
 export interface SearchDonorsQuery {
@@ -248,17 +335,36 @@ export const fromPrismaUrgency = (u: PrismaRequestUrgency): RequestUrgency => {
 export const toPrismaAppointmentStatus = (s: string): PrismaAppointmentStatus => {
   const map: Record<string, PrismaAppointmentStatus> = {
     Scheduled: PrismaAppointmentStatus.SCHEDULED,
+    Confirmed: PrismaAppointmentStatus.CONFIRMED,
     Completed: PrismaAppointmentStatus.COMPLETED,
     Cancelled: PrismaAppointmentStatus.CANCELLED,
     NoShow: PrismaAppointmentStatus.NO_SHOW,
+    Missed: PrismaAppointmentStatus.NO_SHOW,
   };
   return map[s] || PrismaAppointmentStatus.SCHEDULED;
 };
 
 export const fromPrismaAppointmentStatus = (s: PrismaAppointmentStatus): AppointmentStatus => {
+  if (s === PrismaAppointmentStatus.CONFIRMED) return 'Confirmed';
   if (s === PrismaAppointmentStatus.COMPLETED) return 'Completed';
   if (s === PrismaAppointmentStatus.CANCELLED) return 'Cancelled';
+  if (s === PrismaAppointmentStatus.NO_SHOW) return 'NoShow';
   return 'Scheduled';
+};
+
+export const toPrismaDonationStatus = (s: string): PrismaDonationStatus => {
+  const map: Record<string, PrismaDonationStatus> = {
+    Completed: PrismaDonationStatus.COMPLETED,
+    Pending: PrismaDonationStatus.PENDING,
+    Cancelled: PrismaDonationStatus.CANCELLED,
+  };
+  return map[s] || PrismaDonationStatus.COMPLETED;
+};
+
+export const fromPrismaDonationStatus = (s: PrismaDonationStatus): DonationStatus => {
+  if (s === PrismaDonationStatus.PENDING) return 'Pending';
+  if (s === PrismaDonationStatus.CANCELLED) return 'Cancelled';
+  return 'Completed';
 };
 
 export const toPrismaStockStatus = (s: string): PrismaStockStatus => {

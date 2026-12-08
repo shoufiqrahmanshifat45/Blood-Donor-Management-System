@@ -17,6 +17,7 @@ import bloodStockRoutes from './routes/bloodStock.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
 import notificationsRoutes from './routes/notifications.routes.js';
 import locationsRoutes from './routes/locations.routes.js';
+import reportsRoutes from './routes/reports.routes.js';
 
 export const app = express();
 
@@ -62,6 +63,7 @@ app.use('/api/blood-stock', bloodStockRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/locations', locationsRoutes);
+app.use('/api/reports', reportsRoutes);
 
 // Root informational endpoint
 app.get('/', (req: Request, res: Response) => {
@@ -81,6 +83,7 @@ app.get('/', (req: Request, res: Response) => {
       '/api/dashboard',
       '/api/notifications',
       '/api/locations',
+      '/api/reports',
     ],
   });
 });

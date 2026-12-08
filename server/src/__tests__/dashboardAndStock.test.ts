@@ -58,7 +58,10 @@ describe('Dashboard, Blood Stock & Scheduling Endpoints', () => {
     assert.ok(res.body.data);
   });
 
-  test('Appointments: scheduling and listing works', async () => {
+  test('Appointments: scheduling, auth enforcement, and admin status update work', async () => {
+    const adminToken = await getAdminToken();
+    const uniqueDate = `2027-0${Math.floor(1 + Math.random() * 8)}-${Math.floor(10 + Math.random() * 18)}`;
+
     // 1. Create appointment
     const createRes = await request(app)
       .post('/api/appointments')
@@ -66,7 +69,7 @@ describe('Dashboard, Blood Stock & Scheduling Endpoints', () => {
         donorName: 'Test Appointment Donor',
         donorPhone: '+8801722334455',
         bloodGroup: 'A+',
-        appointmentDate: '2026-11-20',
+        appointmentDate: uniqueDate,
         appointmentTime: '10:00 AM',
         location: 'Blood Center Mirpur',
       });
@@ -75,28 +78,54 @@ describe('Dashboard, Blood Stock & Scheduling Endpoints', () => {
     assert.equal(createRes.body.success, true);
     const appointmentId = createRes.body.data.id;
 
-    // 2. List appointments
-    const listRes = await request(app).get('/api/appointments');
+    // 2. Unauthenticated GET /api/appointments is rejected with 401
+    const unauthList = await request(app).get('/api/appointments');
+    assert.equal(unauthList.status, 401);
+
+    // 3. Authenticated Admin GET /api/appointments succeeds
+    const listRes = await request(app)
+      .get('/api/appointments')
+      .set('Authorization', `Bearer ${adminToken}`);
     assert.equal(listRes.status, 200);
     assert.equal(listRes.body.success, true);
     assert.ok(Array.isArray(listRes.body.data));
 
-    // 3. Update appointment status
+    // 4. Unauthenticated status update is rejected with 401
+    const unauthUpdate = await request(app)
+      .patch(`/api/appointments/${appointmentId}/status`)
+      .send({ status: 'Completed' });
+    assert.equal(unauthUpdate.status, 401);
+
+    // 5. Admin updates appointment status
     const updateRes = await request(app)
       .patch(`/api/appointments/${appointmentId}/status`)
+      .set('Authorization', `Bearer ${adminToken}`)
       .send({ status: 'Completed' });
 
     assert.equal(updateRes.status, 200);
     assert.equal(updateRes.body.data.status, 'Completed');
+
+    // Cleanup synthetic appointment
+    await request(app)
+      .delete(`/api/appointments/${appointmentId}`)
+      .set('Authorization', `Bearer ${adminToken}`);
   });
 
-  test('Notifications: list and mark-all-read work', async () => {
-    const res = await request(app).get('/api/notifications');
+  test('Notifications: requires auth and supports list and mark-all-read', async () => {
+    const unauthRes = await request(app).get('/api/notifications');
+    assert.equal(unauthRes.status, 401);
+
+    const adminToken = await getAdminToken();
+    const res = await request(app)
+      .get('/api/notifications')
+      .set('Authorization', `Bearer ${adminToken}`);
     assert.equal(res.status, 200);
     assert.equal(res.body.success, true);
     assert.ok(Array.isArray(res.body.data));
 
-    const markRes = await request(app).post('/api/notifications/mark-all-read');
+    const markRes = await request(app)
+      .post('/api/notifications/mark-all-read')
+      .set('Authorization', `Bearer ${adminToken}`);
     assert.equal(markRes.status, 200);
     assert.equal(markRes.body.success, true);
   });

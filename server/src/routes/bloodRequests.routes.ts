@@ -35,7 +35,7 @@ router.patch(
 
 router.patch(
   '/:id/status',
-  optionalAuthenticate,
+  authenticate,
   validate({ params: idParamSchema, body: updateRequestStatusSchema }),
   controller.updateRequestStatus
 );

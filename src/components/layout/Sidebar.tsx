@@ -5,7 +5,8 @@ import {
   PhoneCall,
   Settings,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Droplets
 } from 'lucide-react';
 import {
   BloodDonorBrandLogo,
@@ -44,6 +45,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ currentTab, onTabChange }) => 
   const mainNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: DashboardNavIcon },
     { id: 'donors', label: 'Donors', icon: DonorsNavIcon },
+    { id: 'donations', label: 'Donations', icon: Droplets },
     { id: 'blood-requests', label: 'Blood Requests', icon: BloodRequestsNavIcon },
     { id: 'blood-stock', label: 'Blood Stock', icon: BloodStockNavIcon },
     { id: 'appointments', label: 'Appointments', icon: AppointmentsNavIcon },

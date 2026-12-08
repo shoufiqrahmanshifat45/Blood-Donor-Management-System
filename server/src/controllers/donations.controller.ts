@@ -41,4 +41,17 @@ export class DonationsController {
       next(error);
     }
   }
+
+  async updateDonation(req: Request, res: Response, next: NextFunction) {
+    try {
+      const updated = await donationsService.updateDonation(req.params.id, req.body, req.user!);
+      res.status(200).json({
+        success: true,
+        data: updated,
+        message: 'Donation record updated successfully.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
 }

@@ -25,13 +25,14 @@ export const StatCard: React.FC<StatCardProps> = ({
   className = '',
   onClick,
 }) => {
-  return (
-    <div
-      onClick={onClick}
-      className={`bg-white dark:bg-[#0c1527] rounded-2xl p-4 sm:p-5 border border-slate-100/90 dark:border-slate-800 shadow-[0_2px_10px_rgba(0,0,0,0.02)] hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)] transition-all duration-200 flex items-center gap-4 ${
-        onClick ? 'cursor-pointer hover:-translate-y-0.5' : ''
-      } ${className}`}
-    >
+  const sharedClasses = `w-full text-left bg-white dark:bg-[#0c1527] rounded-2xl p-4 sm:p-5 border border-slate-100/90 dark:border-slate-800 shadow-[0_2px_10px_rgba(0,0,0,0.02)] transition-all duration-200 flex items-center gap-4 ${
+    onClick
+      ? 'cursor-pointer hover:-translate-y-0.5 hover:shadow-[0_6px_20px_rgba(0,0,0,0.06)] hover:border-red-200 dark:hover:border-red-900/60 focus:outline-none focus:ring-2 focus:ring-red-500/30'
+      : 'hover:shadow-[0_4px_16px_rgba(0,0,0,0.04)]'
+  } ${className}`;
+
+  const content = (
+    <>
       {/* Icon Badge */}
       <div
         className={`w-12 h-12 rounded-xl ${iconBgColor} flex items-center justify-center shrink-0 shadow-xs`}
@@ -65,6 +66,16 @@ export const StatCard: React.FC<StatCardProps> = ({
           </span>
         </div>
       </div>
-    </div>
+    </>
   );
+
+  if (onClick) {
+    return (
+      <button type="button" onClick={onClick} className={sharedClasses} aria-label={`Open ${title}`}>
+        {content}
+      </button>
+    );
+  }
+
+  return <div className={sharedClasses}>{content}</div>;
 };

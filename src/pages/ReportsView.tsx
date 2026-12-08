@@ -16,12 +16,21 @@ import {
 import { useNotification } from '../context/NotificationContext';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { generateReportPDF } from '../utils/pdfExport';
+import { api } from '../services/api';
+import { ReportType } from '../types/api';
 import { ChartSkeleton, TableSkeleton } from '../components/common/LoadingSkeleton';
 
 export const ReportsView: React.FC = () => {
   const [timeRange, setTimeRange] = useState<'30d' | '90d' | 'year' | 'all'>('30d');
+  const [reportType, setReportType] = useState<ReportType>('SUMMARY');
+  const [filterBloodGroup, setFilterBloodGroup] = useState('ALL');
+  const [filterStatus, setFilterStatus] = useState('ALL');
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+  const [isExporting, setIsExporting] = useState(false);
+
   const { data, loading, error, refresh } = useDashboardData();
-  const { success } = useNotification();
+  const { success, error: notifyError } = useNotification();
 
   const totalDonors = data?.totalDonorsCount || '0';
   const totalDonations = data?.stats?.find((s) => s.id === 'total-donations')?.value || '0';
@@ -33,16 +42,40 @@ export const ReportsView: React.FC = () => {
 
   const totalDonorsNum = parseInt(String(totalDonors).replace(/,/g, ''), 10) || 1;
 
-  // Export PDF generator
-  const handleExportPDF = () => {
+  // Apply quick time range to startDate/endDate when clicked
+  const applyPresetRange = (range: '30d' | '90d' | 'year' | 'all') => {
+    setTimeRange(range);
+    if (range === 'all') {
+      setStartDate('');
+      setEndDate('');
+      return;
+    }
+    const end = new Date();
+    const start = new Date();
+    if (range === '30d') start.setDate(start.getDate() - 30);
+    if (range === '90d') start.setDate(start.getDate() - 90);
+    if (range === 'year') start.setFullYear(start.getFullYear() - 1);
+    setStartDate(start.toISOString().split('T')[0]);
+    setEndDate(end.toISOString().split('T')[0]);
+  };
+
+  // Real database-connected Export PDF generator
+  const handleExportPDF = async () => {
+    setIsExporting(true);
     try {
-      generateReportPDF({
-        timeRange,
-        adminName: 'RedPulse Administrator',
+      const reportData = await api.getReportExportData({
+        reportType,
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        bloodGroup: filterBloodGroup !== 'ALL' ? filterBloodGroup : undefined,
+        status: filterStatus !== 'ALL' ? filterStatus : undefined,
       });
-      success('Report Exported', 'The report PDF has been downloaded successfully.');
-    } catch (err) {
-      console.error('Error generating PDF:', err);
+      generateReportPDF(reportData);
+      success('Report Exported', `Real-time ${reportType.toLowerCase()} PDF report generated from database.`);
+    } catch (err: any) {
+      notifyError('Export Failed', err?.message || 'Unable to generate PDF report from database.');
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -81,7 +114,7 @@ export const ReportsView: React.FC = () => {
             ).map((t) => (
               <button
                 key={t.id}
-                onClick={() => setTimeRange(t.id)}
+                onClick={() => applyPresetRange(t.id)}
                 className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors ${
                   timeRange === t.id
                     ? 'bg-[#ef4444] text-white shadow-xs'
@@ -96,11 +129,80 @@ export const ReportsView: React.FC = () => {
           {/* Export PDF Button */}
           <button
             onClick={handleExportPDF}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#dc2626] hover:bg-[#b91c1c] text-white rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0 cursor-pointer"
+            disabled={isExporting}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#dc2626] hover:bg-[#b91c1c] disabled:opacity-60 text-white rounded-xl text-xs font-semibold shadow-xs transition-colors shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            Export PDF
+            {isExporting ? 'Compiling PDF...' : 'Export PDF'}
           </button>
+        </div>
+      </div>
+
+      {/* Report Export Controls Panel */}
+      <div className="bg-white dark:bg-[#0c1527] p-4 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <div>
+          <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Report Category</label>
+          <select
+            value={reportType}
+            onChange={(e) => setReportType(e.target.value as ReportType)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 font-semibold text-slate-800 dark:text-slate-100"
+          >
+            <option value="SUMMARY">Overall Summary</option>
+            <option value="DONORS">Donor Report</option>
+            <option value="DONATIONS">Donation Report</option>
+            <option value="REQUESTS">Blood Request Report</option>
+            <option value="INVENTORY">Blood Inventory Report</option>
+            <option value="APPOINTMENTS">Appointment Report</option>
+          </select>
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Blood Group Filter</label>
+          <select
+            value={filterBloodGroup}
+            onChange={(e) => setFilterBloodGroup(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          >
+            <option value="ALL">All Blood Groups</option>
+            {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+              <option key={bg} value={bg}>{bg}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Status Filter</label>
+          <select
+            value={filterStatus}
+            onChange={(e) => setFilterStatus(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="Eligible">Eligible (Donors)</option>
+            <option value="Completed">Completed</option>
+            <option value="Urgent">Urgent (Requests)</option>
+            <option value="Pending">Pending</option>
+            <option value="Fulfilled">Fulfilled</option>
+            <option value="Scheduled">Scheduled</option>
+            <option value="Confirmed">Confirmed</option>
+            <option value="Cancelled">Cancelled</option>
+          </select>
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">Start Date</label>
+          <input
+            type="date"
+            value={startDate}
+            onChange={(e) => setStartDate(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          />
+        </div>
+        <div>
+          <label className="block font-semibold text-slate-600 dark:text-slate-300 mb-1">End Date</label>
+          <input
+            type="date"
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100"
+          />
         </div>
       </div>
 

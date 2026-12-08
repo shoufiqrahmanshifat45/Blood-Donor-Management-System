@@ -1,35 +1,21 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
-import {
-  DONORS_BY_BLOOD_GROUP,
-  BLOOD_STOCK_DATA,
-  DONOR_REGISTRATION_TRENDS,
-  RECENT_BLOOD_REQUESTS,
-} from '../data/mockData';
+import { ReportExportData } from '../types/api';
 import { redPulseLogoBase64 } from '../assets/logoBase64';
 
-export interface ReportExportOptions {
-  timeRange: '30d' | '90d' | 'year' | 'all';
-  adminName?: string;
-}
+const REPORT_TITLES: Record<ReportExportData['filters']['reportType'], string> = {
+  SUMMARY: 'Overall Dashboard & Operations Summary Report',
+  DONORS: 'Active Blood Donor Directory Report',
+  DONATIONS: 'Verified Blood Donations Ledger Report',
+  REQUESTS: 'Hospital Blood Requests & Fulfillment Report',
+  INVENTORY: 'Blood Bank Inventory Status Report',
+  APPOINTMENTS: 'Donor Scheduling & Appointments Report',
+};
 
-export function generateReportPDF(options: ReportExportOptions): void {
-  const { timeRange, adminName = 'Shoufiq Rahman Shifat' } = options;
+export function generateReportPDF(reportData: ReportExportData): void {
+  const { generatedAt, generatedBy, filters, summary } = reportData;
+  const reportTitle = REPORT_TITLES[filters.reportType] || REPORT_TITLES.SUMMARY;
 
-  const timeRangeLabels: Record<string, string> = {
-    '30d': 'Last 30 Days (30D)',
-    '90d': 'Last 90 Days (Quarterly)',
-    'year': 'Annual Period (1 Year)',
-    'all': 'All Time (Historical)',
-  };
-
-  const periodLabel = timeRangeLabels[timeRange] || 'Last 30 Days';
-  const totalDonors = 1248;
-  const totalDonations = 892;
-  const totalUnitsAvailable = BLOOD_STOCK_DATA.reduce((sum, item) => sum + item.units, 0);
-  const criticalGroupsCount = BLOOD_STOCK_DATA.filter((s) => s.status === 'Low').length;
-
-  // Initialize PDF in Portrait A4 format
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -40,322 +26,286 @@ export function generateReportPDF(options: ReportExportOptions): void {
   const pageHeight = doc.internal.pageSize.getHeight();
   const margin = 14;
 
-  // Top Accent Banner (Brand Crimson Red)
-  doc.setFillColor(220, 38, 38); // #dc2626
+  // Top Brand Banner
+  doc.setFillColor(220, 38, 38);
   doc.rect(0, 0, pageWidth, 5, 'F');
 
-  // Official Transparent Logo Embedding (Heart / ECG / Blood drop)
+  // Official Logo
   try {
     doc.addImage(redPulseLogoBase64, 'PNG', margin, 8, 16, 16);
   } catch (err) {
     console.warn('Could not embed logo in PDF:', err);
   }
 
-  // Header Title & Brand
+  // Brand Title & Slogan
   const titleLeft = margin + 18.5;
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
+  doc.setFontSize(17);
   doc.setTextColor(220, 38, 38);
   doc.text('RedPulse', titleLeft, 15);
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(8);
+  doc.setFontSize(8.5);
   doc.setTextColor(15, 23, 42);
-  doc.text('CENTRAL BLOOD DONOR MANAGEMENT & INVENTORY NETWORK', titleLeft, 19.5);
+  doc.text(reportTitle.toUpperCase(), titleLeft, 19.8);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
-  doc.text('Every Beat Saves a Life • Official Demographics & Trajectory Audit Report', titleLeft, 24);
+  doc.text('Every Beat Saves a Life • Official Real-Time Database Audit Report', titleLeft, 24);
 
-  // Metadata Block (Right-aligned)
-  doc.setFontSize(8);
-  doc.setTextColor(100, 116, 139);
-  const dateStr = new Date().toLocaleDateString('en-US', {
+  // Filter Scope Metadata (Right-Aligned)
+  const generatedStr = new Date(generatedAt).toLocaleString('en-US', {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
   });
-  doc.text(`Generated: ${dateStr}`, pageWidth - margin, 15, { align: 'right' });
-  doc.text(`Reporting Scope: ${periodLabel}`, pageWidth - margin, 19.5, { align: 'right' });
-  doc.text(`Author: ${adminName} (Lead Administrator)`, pageWidth - margin, 24, { align: 'right' });
+  const dateFilterText =
+    filters.startDate || filters.endDate
+      ? `${filters.startDate || 'Start'} to ${filters.endDate || 'Present'}`
+      : 'All Dates';
+  const groupText = filters.bloodGroup && filters.bloodGroup !== 'ALL' ? filters.bloodGroup : 'All Blood Groups';
 
-  // Divider Line
+  doc.setFontSize(7.5);
+  doc.text(`Generated: ${generatedStr}`, pageWidth - margin, 14.5, { align: 'right' });
+  doc.text(`Scope: ${dateFilterText} | ${groupText}`, pageWidth - margin, 19, { align: 'right' });
+  doc.text(`Prepared By: ${generatedBy.name} (${generatedBy.role})`, pageWidth - margin, 23.5, { align: 'right' });
+
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(0.5);
   doc.line(margin, 28, pageWidth - margin, 28);
 
-  // Executive KPI Summary Table
-  autoTable(doc, {
-    startY: 32,
-    theme: 'plain',
-    styles: {
-      fontSize: 8.5,
-      cellPadding: 3,
-    },
-    head: [
-      [
-        'Total Registered Donors',
-        'Total Units Donated',
-        'Current Bank Stock',
-        'SOS Match & Fulfillment',
-      ],
-    ],
-    body: [
-      [
-        `${totalDonors.toLocaleString()} Active Donors\n(+12.0% growth)`,
-        `${totalDonations.toLocaleString()} Collected Units\n(+8.4% intake)`,
-        `${totalUnitsAvailable} Bags Available\n(${criticalGroupsCount} Groups at Low Reserve)`,
-        '96.4% Success Rate\n(Avg Match Time: 18 min)',
-      ],
-    ],
-    headStyles: {
-      fillColor: [248, 250, 252],
-      textColor: [100, 116, 139],
-      fontStyle: 'bold',
-      halign: 'center',
-    },
-    bodyStyles: {
-      fillColor: [241, 245, 249],
-      textColor: [15, 23, 42],
-      fontStyle: 'bold',
-      halign: 'center',
-    },
-    margin: { left: margin, right: margin },
-  });
+  let yPos = 34;
 
-  let currentY = (doc as any).lastAutoTable.finalY + 7;
-
-  // Section 1: Blood Stock Inventory Table
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text('1. Blood Stock Reserve Levels & Shortage Audit', margin, currentY);
-
-  autoTable(doc, {
-    startY: currentY + 3,
-    theme: 'grid',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.2,
-      textColor: [30, 41, 59],
-    },
-    head: [['Blood Group', 'Available Units', 'Status', 'Safety Threshold', 'Capacity Fill', 'Audit Assessment']],
-    body: BLOOD_STOCK_DATA.map((item) => {
-      const isLow = item.status === 'Low';
-      const fillPercent = Math.round((item.units / 150) * 100);
-      return [
-        item.bloodGroup,
-        `${item.units} Units`,
-        item.status.toUpperCase(),
-        '30 Units',
-        `${fillPercent}%`,
-        isLow ? 'CRITICAL - Urgent replenishment needed' : 'OPTIMAL - Safe operating capacity',
-      ];
-    }),
-    headStyles: {
-      fillColor: [220, 38, 38],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold', halign: 'center', cellWidth: 24 },
-      1: { halign: 'center', cellWidth: 26 },
-      2: { halign: 'center', fontStyle: 'bold', cellWidth: 24 },
-      3: { halign: 'center', cellWidth: 28 },
-      4: { halign: 'center', cellWidth: 22 },
-      5: { cellWidth: 'auto' },
-    },
-    didParseCell: (data) => {
-      if (data.section === 'body' && data.column.index === 2) {
-        if (data.cell.raw === 'LOW') {
-          data.cell.styles.textColor = [185, 28, 28]; // Dark red
-          data.cell.styles.fillColor = [254, 242, 242]; // Light red
-        } else {
-          data.cell.styles.textColor = [4, 120, 87]; // Emerald
-          data.cell.styles.fillColor = [240, 253, 244]; // Light green
-        }
-      }
-    },
-    margin: { left: margin, right: margin },
-  });
-
-  currentY = (doc as any).lastAutoTable.finalY + 8;
-
-  // Section 2: Donor Group Demographics
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text('2. Donor Population Demographics by Blood Group', margin, currentY);
-
-  const compatibilityNotes: Record<string, string> = {
-    'O-': 'Universal Red Cell Donor (Highest Clinical Priority)',
-    'O+': 'Most requested group for O+, A+, B+, AB+ positive recipients',
-    'A+': 'High regional prevalence; compatible with A+, AB+',
-    'A-': 'Compatible with A-, A+, AB-, AB+',
-    'B+': 'High regional demand; compatible with B+, AB+',
-    'B-': 'Compatible with B-, B+, AB-, AB+',
-    'AB+': 'Universal Platelet & Plasma Donor; Universal Recipient',
-    'AB-': 'Universal Plasma Donor; compatible with AB-, AB+',
+  const drawSectionHeading = (label: string) => {
+    if (yPos > pageHeight - 40) {
+      doc.addPage();
+      yPos = 18;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text(label, margin, yPos);
+    yPos += 3;
   };
 
+  const getFinalY = (fallback: number) => ((doc as any).lastAutoTable?.finalY ?? fallback) + 8;
+
+  // Section 1: Summary Metrics (always exact DB counts matching Dashboard)
+  drawSectionHeading('Database Executive Summary');
   autoTable(doc, {
-    startY: currentY + 3,
+    startY: yPos,
     theme: 'grid',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.2,
-      textColor: [30, 41, 59],
-    },
-    head: [['Blood Group', 'Registered Donors', 'Network Share', 'Clinical Transfusion Role']],
-    body: DONORS_BY_BLOOD_GROUP.map((d) => {
-      const share = `${((d.count / totalDonors) * 100).toFixed(1)}%`;
-      return [d.bloodGroup, `${d.count} Donors`, share, compatibilityNotes[d.bloodGroup] || 'Standard compatibility'];
-    }),
-    headStyles: {
-      fillColor: [30, 41, 59],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-    },
+    styles: { fontSize: 8.5, cellPadding: 2.3, textColor: [30, 41, 59] },
+    headStyles: { fillColor: [220, 38, 38], textColor: [255, 255, 255], fontStyle: 'bold' },
+    head: [['Metric', 'Current Live Value', 'Notes']],
+    body: [
+      ['Active Registered Donors', summary.totalDonors.toLocaleString(), `${summary.eligibleDonors} eligible · ${summary.availableDonors} currently available`],
+      ['Completed Donations', summary.totalDonations.toLocaleString(), `${summary.totalDonatedUnits} verified unit(s) collected`],
+      ['Blood Requests', summary.totalRequests.toLocaleString(), `${summary.urgentRequests} urgent · ${summary.pendingRequests} pending · ${summary.fulfilledRequests} fulfilled`],
+      ['Available Blood Stock Units', summary.totalAvailableUnits.toLocaleString(), `${summary.totalReservedUnits} reserved unit(s)`],
+      ['Appointments', `${summary.scheduledAppointments + summary.confirmedAppointments}`, `${summary.scheduledAppointments} scheduled · ${summary.confirmedAppointments} confirmed · ${summary.completedAppointments} completed`],
+    ],
     columnStyles: {
-      0: { fontStyle: 'bold', halign: 'center', cellWidth: 26 },
-      1: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
-      2: { halign: 'center', cellWidth: 28 },
-      3: { cellWidth: 'auto' },
+      0: { fontStyle: 'bold', cellWidth: 55 },
+      1: { halign: 'center', fontStyle: 'bold', cellWidth: 35 },
+      2: { cellWidth: 'auto' },
     },
     margin: { left: margin, right: margin },
   });
+  yPos = getFinalY(yPos + 40);
 
-  // Check if we need to add a page or continue
-  if ((doc as any).lastAutoTable.finalY > pageHeight - 55) {
-    doc.addPage();
-    currentY = 16;
-  } else {
-    currentY = (doc as any).lastAutoTable.finalY + 8;
+  const renderEmptyNotice = (entityName: string) => {
+    doc.setFont('helvetica', 'italic');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`No ${entityName} records matched the selected report filters.`, margin, yPos + 3);
+    yPos += 10;
+  };
+
+  // Blood Group Distribution for SUMMARY
+  if (filters.reportType === 'SUMMARY') {
+    drawSectionHeading('Registered Donors by Blood Group');
+    autoTable(doc, {
+      startY: yPos,
+      theme: 'striped',
+      styles: { fontSize: 8, cellPadding: 2, textColor: [30, 41, 59] },
+      headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontStyle: 'bold' },
+      head: [['Blood Group', 'Active Donors', 'Share (%)']],
+      body: reportData.donorsByBloodGroup.map((row) => [
+        row.group,
+        String(row.count),
+        summary.totalDonors > 0 ? `${((row.count / summary.totalDonors) * 100).toFixed(1)}%` : '0.0%',
+      ]),
+      margin: { left: margin, right: margin },
+    });
+    yPos = getFinalY(yPos + 45);
   }
 
-  // Section 3: Monthly Trajectory Performance
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text('3. Annual Intake Trajectory & Acquisition Trends', margin, currentY);
-
-  autoTable(doc, {
-    startY: currentY + 3,
-    theme: 'striped',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.2,
-      textColor: [30, 41, 59],
-    },
-    head: [['Month', 'New Donors Registered', 'Cumulative Active Donors', 'Monthly Intake Velocity']],
-    body: DONOR_REGISTRATION_TRENDS.map((t, idx, arr) => {
-      const prev = idx > 0 ? arr[idx - 1].newDonors : t.newDonors;
-      const diff = t.newDonors - prev;
-      const trendStr = diff >= 0 ? `+${diff} vs prev month` : `${diff} vs prev month`;
-      return [t.month, `+${t.newDonors} Donors`, `${t.totalDonors} Total Donors`, trendStr];
-    }),
-    headStyles: {
-      fillColor: [16, 185, 129],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold', halign: 'center', cellWidth: 24 },
-      1: { halign: 'center', cellWidth: 42 },
-      2: { halign: 'center', cellWidth: 45 },
-      3: { halign: 'center', cellWidth: 'auto' },
-    },
-    margin: { left: margin, right: margin },
-  });
-
-  currentY = (doc as any).lastAutoTable.finalY + 8;
-
-  // Section 4: Recent Emergency Requisitions
-  if (currentY > pageHeight - 50) {
-    doc.addPage();
-    currentY = 16;
+  // Donor Table
+  if (filters.reportType === 'DONORS' || filters.reportType === 'SUMMARY') {
+    drawSectionHeading(`Donor Records (${reportData.donors.length})`);
+    if (reportData.donors.length === 0) {
+      renderEmptyNotice('donor');
+    } else {
+      autoTable(doc, {
+        startY: yPos,
+        theme: 'striped',
+        styles: { fontSize: 7.5, cellPadding: 1.9, textColor: [30, 41, 59] },
+        headStyles: { fillColor: [220, 38, 38], textColor: [255, 255, 255], fontStyle: 'bold' },
+        head: [['Name', 'Group', 'Phone', 'District / Thana', 'Donations', 'Status', 'Available']],
+        body: reportData.donors.map((d) => [
+          d.name,
+          d.bloodGroup,
+          d.phone,
+          `${d.district}, ${d.thana}`,
+          String(d.totalDonations),
+          d.status,
+          d.isAvailable ? 'Yes' : 'No',
+        ]),
+        margin: { left: margin, right: margin },
+      });
+      yPos = getFinalY(yPos + 40);
+    }
   }
 
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(11);
-  doc.setTextColor(15, 23, 42);
-  doc.text('4. Recent Hospital Emergency Requisitions Sample', margin, currentY);
+  // Donations Table
+  if (filters.reportType === 'DONATIONS' || filters.reportType === 'SUMMARY') {
+    drawSectionHeading(`Blood Donations Ledger (${reportData.donations.length})`);
+    if (reportData.donations.length === 0) {
+      renderEmptyNotice('donation');
+    } else {
+      autoTable(doc, {
+        startY: yPos,
+        theme: 'striped',
+        styles: { fontSize: 7.5, cellPadding: 1.9, textColor: [30, 41, 59] },
+        headStyles: { fillColor: [16, 185, 129], textColor: [255, 255, 255], fontStyle: 'bold' },
+        head: [['Donor', 'Group', 'Units', 'Date', 'Collection Center', 'Status', 'Verified By']],
+        body: reportData.donations.map((dn) => [
+          dn.donorName,
+          dn.bloodGroup,
+          String(dn.units),
+          dn.donationDate,
+          dn.location,
+          dn.status,
+          dn.verifiedByName || 'Staff',
+        ]),
+        margin: { left: margin, right: margin },
+      });
+      yPos = getFinalY(yPos + 40);
+    }
+  }
 
-  autoTable(doc, {
-    startY: currentY + 3,
-    theme: 'grid',
-    styles: {
-      fontSize: 8,
-      cellPadding: 2.2,
-      textColor: [30, 41, 59],
-    },
-    head: [['Patient / Recipient', 'Hospital / Medical Facility', 'Blood Group', 'Time Horizon', 'Requisition Status']],
-    body: RECENT_BLOOD_REQUESTS.map((r) => [
-      r.donorName,
-      r.hospital,
-      r.bloodGroup,
-      r.timeAgo,
-      r.status.toUpperCase(),
-    ]),
-    headStyles: {
-      fillColor: [79, 70, 229],
-      textColor: [255, 255, 255],
-      fontStyle: 'bold',
-    },
-    columnStyles: {
-      0: { fontStyle: 'bold', cellWidth: 38 },
-      1: { cellWidth: 'auto' },
-      2: { halign: 'center', fontStyle: 'bold', cellWidth: 26 },
-      3: { halign: 'center', cellWidth: 30 },
-      4: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
-    },
-    margin: { left: margin, right: margin },
-  });
+  // Inventory Table
+  if (filters.reportType === 'INVENTORY' || filters.reportType === 'SUMMARY') {
+    drawSectionHeading(`Blood Inventory Status (${reportData.inventory.length})`);
+    if (reportData.inventory.length === 0) {
+      renderEmptyNotice('blood stock');
+    } else {
+      autoTable(doc, {
+        startY: yPos,
+        theme: 'striped',
+        styles: { fontSize: 8, cellPadding: 2, textColor: [30, 41, 59] },
+        headStyles: { fillColor: [15, 23, 42], textColor: [255, 255, 255], fontStyle: 'bold' },
+        head: [['Blood Group', 'Available Units', 'Reserved Units', 'Stock Status', 'Last Updated']],
+        body: reportData.inventory.map((item) => [
+          item.bloodGroup,
+          String(item.availableUnits),
+          String(item.reservedUnits),
+          item.status,
+          item.lastUpdated,
+        ]),
+        margin: { left: margin, right: margin },
+      });
+      yPos = getFinalY(yPos + 40);
+    }
+  }
 
-  // Document properties
+  // Blood Requests Table
+  if (filters.reportType === 'REQUESTS' || filters.reportType === 'SUMMARY') {
+    drawSectionHeading(`Blood Requests & Fulfillment (${reportData.requests.length})`);
+    if (reportData.requests.length === 0) {
+      renderEmptyNotice('blood request');
+    } else {
+      autoTable(doc, {
+        startY: yPos,
+        theme: 'striped',
+        styles: { fontSize: 7.5, cellPadding: 1.9, textColor: [30, 41, 59] },
+        headStyles: { fillColor: [79, 70, 229], textColor: [255, 255, 255], fontStyle: 'bold' },
+        head: [['Patient', 'Hospital', 'Group', 'Units (Fulfilled/Req)', 'Status', 'Assigned Donor', 'Logged']],
+        body: reportData.requests.map((r) => [
+          r.patientName,
+          r.hospital,
+          r.bloodGroup,
+          `${r.fulfilledUnits}/${r.units}`,
+          r.urgency,
+          r.assignedDonorName || 'Unassigned',
+          r.createdAt,
+        ]),
+        margin: { left: margin, right: margin },
+      });
+      yPos = getFinalY(yPos + 40);
+    }
+  }
+
+  // Appointments Table
+  if (filters.reportType === 'APPOINTMENTS' || filters.reportType === 'SUMMARY') {
+    drawSectionHeading(`Appointments Schedule (${reportData.appointments.length})`);
+    if (reportData.appointments.length === 0) {
+      renderEmptyNotice('appointment');
+    } else {
+      autoTable(doc, {
+        startY: yPos,
+        theme: 'striped',
+        styles: { fontSize: 7.5, cellPadding: 1.9, textColor: [30, 41, 59] },
+        headStyles: { fillColor: [217, 119, 6], textColor: [255, 255, 255], fontStyle: 'bold' },
+        head: [['Donor', 'Group', 'Phone', 'Date & Time', 'Location', 'Status']],
+        body: reportData.appointments.map((apt) => [
+          apt.donorName,
+          apt.bloodGroup,
+          apt.donorPhone,
+          `${apt.appointmentDate} ${apt.appointmentTime}`,
+          apt.location,
+          apt.status,
+        ]),
+        margin: { left: margin, right: margin },
+      });
+      yPos = getFinalY(yPos + 40);
+    }
+  }
+
   doc.setProperties({
-    title: `RedPulse Management & Inventory Report - ${periodLabel}`,
-    subject: 'RedPulse Blood Donor & Inventory Trajectory Audit Report',
-    author: adminName,
-    keywords: 'RedPulse, blood donation, inventory audit, healthcare',
-    creator: 'RedPulse Healthcare Administration',
+    title: `RedPulse ${reportTitle}`,
+    subject: 'RedPulse Real-Time Database Report',
+    author: generatedBy.name,
+    creator: 'RedPulse Management Portal',
   });
 
-  // Footer on all pages
+  // Page Footer Pagination
   const totalPages = doc.getNumberOfPages();
-  const reportRef = `REDPULSE-RPT-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
-
+  const dateStamp = new Date().toISOString().slice(0, 10);
   for (let i = 1; i <= totalPages; i++) {
     doc.setPage(i);
-
-    // Bottom divider
     doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.4);
     doc.line(margin, pageHeight - 11, pageWidth - margin, pageHeight - 11);
 
-    // Footer text
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(148, 163, 184);
-
     doc.text(
-      'CONFIDENTIAL - RedPulse Voluntary Blood Donor & Healthcare Management Platform',
+      'CONFIDENTIAL — RedPulse Blood Donor Management System (Every Beat Saves a Life)',
       margin,
       pageHeight - 6.5
     );
-
     doc.text(
-      `Ref: ${reportRef} • Page ${i} of ${totalPages}`,
+      `Generated ${dateStamp} • Page ${i} of ${totalPages}`,
       pageWidth - margin,
       pageHeight - 6.5,
       { align: 'right' }
     );
   }
 
-  // Trigger browser PDF download
-  const dateFile = new Date().toISOString().split('T')[0];
-  doc.save(`RedPulse_Report_${dateFile}.pdf`);
+  doc.save(`RedPulse_${filters.reportType}_Report_${dateStamp}.pdf`);
 }
