@@ -16,6 +16,53 @@ export type AppointmentStatus = 'Scheduled' | 'Completed' | 'Cancelled';
 
 export type DonorStatus = 'Eligible' | 'Ineligible' | 'Pending';
 
+export interface BdDivision {
+  id: number;
+  name: string;
+  bnName: string;
+  bbsCode?: string | null;
+}
+
+export interface BdDistrict {
+  id: number;
+  divisionId: number;
+  name: string;
+  bnName: string;
+  bbsCode?: string | null;
+}
+
+export interface BdUpazila {
+  id: number;
+  districtId: number;
+  name: string;
+  bnName: string;
+  areaType: 'UPAZILA' | 'CITY_CORPORATION' | 'METRO_THANA' | string;
+  bbsCode?: string | null;
+}
+
+export interface BdUnion {
+  id: number;
+  upazilaId: number;
+  name: string;
+  bnName: string;
+  bbsCode?: string | null;
+}
+
+export interface MemberAddress {
+  divisionId?: number | null;
+  divisionName?: string | null;
+  districtId?: number | null;
+  districtName?: string | null;
+  upazilaId?: number | null;
+  upazilaName?: string | null;
+  unionId?: number | null;
+  unionName?: string | null;
+  villageArea?: string | null;
+  houseRoad?: string | null;
+  postalCode?: string | null;
+  details?: string | null;
+}
+
 // ==========================================
 // Domain Entities
 // ==========================================

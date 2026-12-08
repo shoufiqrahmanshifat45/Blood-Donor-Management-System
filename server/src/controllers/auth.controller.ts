@@ -164,6 +164,44 @@ export class AuthController {
   }
 
   /**
+   * Step 1 of Member Email Change
+   */
+  async initiateEmailChange(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { verificationService } = await import('../services/verification.service.js');
+      const result = await verificationService.initiateEmailChange(req.user!.id, req.body.newEmail);
+      res.status(200).json({
+        success: true,
+        data: result,
+        message: result.message,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Step 2 of Member Email Change
+   */
+  async verifyEmailChange(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { verificationService } = await import('../services/verification.service.js');
+      const result = await verificationService.verifyEmailChange(req.user!.id, req.body);
+
+      // Refresh HttpOnly session cookie with updated email claim
+      res.cookie(AUTH_COOKIE_NAME, result.token, getAuthCookieOptions());
+
+      res.status(200).json({
+        success: true,
+        data: result,
+        message: result.message,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * Local development test helper for integration scripts (disabled in production)
    */
   async getDevCode(req: Request, res: Response, next: NextFunction) {

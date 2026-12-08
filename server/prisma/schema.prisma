@@ -78,32 +78,141 @@ enum NotificationType {
 enum VerificationPurpose {
   ADMIN_LOGIN
   PASSWORD_RESET
+  EMAIL_CHANGE
 }
 
 // ==========================================
 // Models
 // ==========================================
 
+/// Bangladesh Administrative Divisions (8)
+model BdDivision {
+  id                  Int          @id
+  name                String       @unique
+  bnName              String
+  bbsCode             String?
+  url                 String?
+  districts           BdDistrict[]
+  presentAddressUsers User[]       @relation("UserPresentDivision")
+  permAddressUsers    User[]       @relation("UserPermanentDivision")
+
+  @@map("bd_divisions")
+}
+
+/// Bangladesh Administrative Districts (64)
+model BdDistrict {
+  id                  Int         @id
+  divisionId          Int
+  division            BdDivision  @relation(fields: [divisionId], references: [id], onDelete: Cascade)
+  name                String
+  bnName              String
+  bbsCode             String?
+  url                 String?
+  lat                 String?
+  lon                 String?
+  upazilas            BdUpazila[]
+  presentAddressUsers User[]      @relation("UserPresentDistrict")
+  permAddressUsers    User[]      @relation("UserPermanentDistrict")
+
+  @@unique([divisionId, name])
+  @@index([divisionId])
+  @@map("bd_districts")
+}
+
+/// Bangladesh Upazilas (503) & City Corporation / Metropolitan Thanas
+model BdUpazila {
+  id                  Int        @id
+  districtId          Int
+  district            BdDistrict @relation(fields: [districtId], references: [id], onDelete: Cascade)
+  name                String
+  bnName              String
+  areaType            String     @default("UPAZILA") // "UPAZILA" | "CITY_CORPORATION" | "METRO_THANA"
+  bbsCode             String?
+  url                 String?
+  unions              BdUnion[]
+  presentAddressUsers User[]     @relation("UserPresentUpazila")
+  permAddressUsers    User[]     @relation("UserPermanentUpazila")
+
+  @@unique([districtId, name, areaType])
+  @@index([districtId])
+  @@index([areaType])
+  @@map("bd_upazilas")
+}
+
+/// Bangladesh Unions / Wards
+model BdUnion {
+  id                  Int       @id
+  upazilaId           Int
+  upazila             BdUpazila @relation(fields: [upazilaId], references: [id], onDelete: Cascade)
+  name                String
+  bnName              String
+  bbsCode             String?
+  url                 String?
+  presentAddressUsers User[]    @relation("UserPresentUnion")
+  permAddressUsers    User[]    @relation("UserPermanentUnion")
+
+  @@index([upazilaId])
+  @@map("bd_unions")
+}
+
 /// System user accounts and authentication roles
 model User {
-  id                     String                  @id @default(uuid())
-  email                  String                  @unique
-  password               String                  // Hashed password
-  name                   String
-  role                   Role                    @default(DONOR)
-  phone                  String?
-  avatarUrl              String?
-  isActive               Boolean                 @default(true)
-  lastLoginAt            DateTime?
-  donorProfile           Donor?
-  bloodRequests          BloodRequest[]          @relation("UserBloodRequests")
-  notifications          Notification[]
-  verifiedDonations      BloodDonation[]         @relation("VerifiedDonations")
-  verificationChallenges VerificationChallenge[]
-  createdAt              DateTime                @default(now())
-  updatedAt              DateTime                @updatedAt
+  id                      String                  @id @default(uuid())
+  email                   String                  @unique
+  password                String                  // Hashed password
+  name                    String
+  role                    Role                    @default(DONOR)
+  phone                   String?
+  avatarUrl               String?
+  dateOfBirth             DateTime?
+  gender                  Gender?
+  isActive                Boolean                 @default(true)
+  lastLoginAt             DateTime?
+  // Present Address
+  presentDivisionId       Int?
+  presentDivision         BdDivision?             @relation("UserPresentDivision", fields: [presentDivisionId], references: [id], onDelete: SetNull)
+  presentDivisionName     String?
+  presentDistrictId       Int?
+  presentDistrict         BdDistrict?             @relation("UserPresentDistrict", fields: [presentDistrictId], references: [id], onDelete: SetNull)
+  presentDistrictName     String?
+  presentUpazilaId        Int?
+  presentUpazila          BdUpazila?              @relation("UserPresentUpazila", fields: [presentUpazilaId], references: [id], onDelete: SetNull)
+  presentUpazilaName      String?
+  presentUnionId          Int?
+  presentUnion            BdUnion?                @relation("UserPresentUnion", fields: [presentUnionId], references: [id], onDelete: SetNull)
+  presentUnionName        String?
+  presentVillageArea      String?
+  presentHouseRoad        String?
+  presentPostalCode       String?
+  presentAddressDetails   String?
+  // Permanent Address
+  sameAsPresentAddress    Boolean                 @default(false)
+  permanentDivisionId     Int?
+  permanentDivision       BdDivision?             @relation("UserPermanentDivision", fields: [permanentDivisionId], references: [id], onDelete: SetNull)
+  permanentDivisionName   String?
+  permanentDistrictId     Int?
+  permanentDistrict       BdDistrict?             @relation("UserPermanentDistrict", fields: [permanentDistrictId], references: [id], onDelete: SetNull)
+  permanentDistrictName   String?
+  permanentUpazilaId      Int?
+  permanentUpazila        BdUpazila?              @relation("UserPermanentUpazila", fields: [permanentUpazilaId], references: [id], onDelete: SetNull)
+  permanentUpazilaName    String?
+  permanentUnionId        Int?
+  permanentUnion          BdUnion?                @relation("UserPermanentUnion", fields: [permanentUnionId], references: [id], onDelete: SetNull)
+  permanentUnionName      String?
+  permanentVillageArea    String?
+  permanentHouseRoad      String?
+  permanentPostalCode     String?
+  permanentAddressDetails String?
+  donorProfile            Donor?
+  bloodRequests           BloodRequest[]          @relation("UserBloodRequests")
+  notifications           Notification[]
+  verifiedDonations       BloodDonation[]         @relation("VerifiedDonations")
+  verificationChallenges  VerificationChallenge[]
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
 
   @@index([role])
+  @@index([presentDistrictId, presentUpazilaId])
   @@map("users")
 }
 
@@ -135,6 +244,13 @@ model Donor {
   district            String
   thana               String
   address             String?
+  divisionId          Int?
+  divisionName        String?
+  districtId          Int?
+  upazilaId           Int?
+  unionId             Int?
+  unionName           String?
+  postalCode          String?
   lastDonationDate    DateTime?
   totalDonations      Int             @default(0)
   status              DonorStatus     @default(ELIGIBLE)
@@ -153,6 +269,7 @@ model Donor {
 
   @@index([bloodGroup])
   @@index([district, thana])
+  @@index([districtId, upazilaId])
   @@index([status, isAvailable])
   @@index([phone])
   @@map("donors")
@@ -279,12 +396,13 @@ model playing_with_neon {
   value Float? @db.Real
 }
 
-/// Organization verification and password recovery security challenges
+/// Organization verification, email change, and password recovery security challenges
 model VerificationChallenge {
   id          String              @id @default(uuid())
   userId      String
   user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   codeHash    String              // Cryptographically hashed verification code
+  targetEmail String?             // Pending verified email address for EMAIL_CHANGE challenges
   purpose     VerificationPurpose @default(ADMIN_LOGIN)
   expiresAt   DateTime
   attempts    Int                 @default(0)

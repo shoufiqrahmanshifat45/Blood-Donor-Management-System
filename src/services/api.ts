@@ -10,6 +10,11 @@ import {
   ApiResponse,
   DonationItem,
   CreateDonationDto,
+  BdDivision,
+  BdDistrict,
+  BdUpazila,
+  BdUnion,
+  MemberAddress,
 } from '../types/api';
 
 import { DetailedDonor, DetailedAppointment } from '../data/mockData';
@@ -444,14 +449,20 @@ export const api = {
   },
 
   /**
-   * Update profile fields (name, phone, avatarUrl) and optional linked donor details
+   * Update profile fields (name, phone, avatarUrl, dateOfBirth, gender, addresses)
+   * and optional linked donor details
    */
   async updateProfile(data: {
     name?: string;
     email?: string;
     phone?: string | null;
     avatarUrl?: string | null;
+    dateOfBirth?: string | null;
+    gender?: string | null;
     role?: string;
+    presentAddress?: MemberAddress;
+    permanentAddress?: MemberAddress;
+    sameAsPresentAddress?: boolean;
     donor?: {
       bloodGroup?: string;
       gender?: string;
@@ -459,6 +470,13 @@ export const api = {
       district?: string;
       thana?: string;
       address?: string | null;
+      divisionId?: number | null;
+      divisionName?: string | null;
+      districtId?: number | null;
+      upazilaId?: number | null;
+      unionId?: number | null;
+      unionName?: string | null;
+      postalCode?: string | null;
       totalDonations?: number;
       readyForEmergency?: boolean;
       isAvailable?: boolean;
@@ -469,6 +487,64 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
+  },
+
+  /**
+   * Step 1 of Change Email: checks availability and dispatches verification challenge to new email
+   */
+  async initiateEmailChange(newEmail: string): Promise<{
+    success: boolean;
+    challengeId: string;
+    maskedEmail: string;
+    expiresInSeconds: number;
+    delivered: boolean;
+    provider: string;
+    providerConfigured: boolean;
+    message: string;
+  }> {
+    return await request<any>('/auth/email-change/initiate', {
+      method: 'POST',
+      body: JSON.stringify({ newEmail }),
+    });
+  },
+
+  /**
+   * Step 2 of Change Email: verifies 6-digit code and updates member email atomically
+   */
+  async verifyEmailChange(data: { challengeId: string; code: string }): Promise<{
+    user: any;
+    token: string;
+    message: string;
+  }> {
+    const result = await request<{ user: any; token: string; message: string }>('/auth/email-change/verify', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    if (result && result.token && typeof window !== 'undefined') {
+      localStorage.setItem('bdms_token', result.token);
+    }
+    return result;
+  },
+
+  /**
+   * Bangladesh administrative location APIs
+   */
+  async getDivisions(): Promise<BdDivision[]> {
+    return await request<BdDivision[]>('/locations/divisions');
+  },
+
+  async getDistricts(divisionId?: number): Promise<BdDistrict[]> {
+    const qs = divisionId ? `?divisionId=${divisionId}` : '';
+    return await request<BdDistrict[]>(`/locations/districts${qs}`);
+  },
+
+  async getUpazilas(districtId?: number): Promise<BdUpazila[]> {
+    const qs = districtId ? `?districtId=${districtId}` : '';
+    return await request<BdUpazila[]>(`/locations/upazilas${qs}`);
+  },
+
+  async getUnions(upazilaId: number): Promise<BdUnion[]> {
+    return await request<BdUnion[]>(`/locations/unions?upazilaId=${upazilaId}`);
   },
 
   /**

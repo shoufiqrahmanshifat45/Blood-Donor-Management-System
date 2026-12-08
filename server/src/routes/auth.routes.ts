@@ -12,6 +12,8 @@ import {
   organizationVerifySchema,
   forgotPasswordSchema,
   resetPasswordSchema,
+  initiateEmailChangeSchema,
+  verifyEmailChangeSchema,
 } from '../validation/auth.schema.js';
 
 const router = Router();
@@ -57,5 +59,19 @@ router.get('/dev-code/:challengeId', controller.getDevCode);
 router.get('/me', authenticate, controller.getCurrentUser);
 router.patch('/profile', authenticate, validate({ body: updateProfileSchema }), controller.updateProfile);
 router.patch('/change-password', authenticate, validate({ body: changePasswordSchema }), controller.changePassword);
+router.post(
+  '/email-change/initiate',
+  authenticate,
+  authLimiter,
+  validate({ body: initiateEmailChangeSchema }),
+  controller.initiateEmailChange
+);
+router.post(
+  '/email-change/verify',
+  authenticate,
+  authLimiter,
+  validate({ body: verifyEmailChangeSchema }),
+  controller.verifyEmailChange
+);
 
 export default router;

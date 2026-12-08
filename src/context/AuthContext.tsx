@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { api } from '../services/api';
+import { MemberAddress } from '../types/api';
 
 export interface UserProfile {
   id: string;
@@ -8,6 +9,11 @@ export interface UserProfile {
   role: string;
   phone?: string | null;
   avatarUrl?: string | null;
+  dateOfBirth?: string | null;
+  gender?: string | null;
+  presentAddress?: MemberAddress | null;
+  sameAsPresentAddress?: boolean;
+  permanentAddress?: MemberAddress | null;
   donorProfile?: {
     id: string;
     bloodGroup: string;
@@ -16,6 +22,14 @@ export interface UserProfile {
     district: string;
     thana: string;
     address?: string | null;
+    divisionId?: number | null;
+    divisionName?: string | null;
+    districtId?: number | null;
+    upazilaId?: number | null;
+    unionId?: number | null;
+    unionName?: string | null;
+    postalCode?: string | null;
+    weightKg?: number | null;
     status: string;
     isAvailable: boolean;
     readyForEmergency: boolean;
@@ -43,10 +57,26 @@ interface AuthContextType {
     email?: string;
     phone?: string | null;
     avatarUrl?: string | null;
+    dateOfBirth?: string | null;
+    gender?: string | null;
     role?: string;
+    presentAddress?: MemberAddress;
+    permanentAddress?: MemberAddress;
+    sameAsPresentAddress?: boolean;
     donor?: any;
   }) => Promise<void>;
   changePassword: (currentPass: string, newPass: string) => Promise<void>;
+  initiateEmailChange: (newEmail: string) => Promise<{
+    success: boolean;
+    challengeId: string;
+    maskedEmail: string;
+    expiresInSeconds: number;
+    delivered: boolean;
+    provider: string;
+    providerConfigured: boolean;
+    message: string;
+  }>;
+  verifyEmailChange: (challengeId: string, code: string) => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -112,7 +142,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     email?: string;
     phone?: string | null;
     avatarUrl?: string | null;
+    dateOfBirth?: string | null;
+    gender?: string | null;
     role?: string;
+    presentAddress?: MemberAddress;
+    permanentAddress?: MemberAddress;
+    sameAsPresentAddress?: boolean;
     donor?: any;
   }) => {
     const updated = await api.updateProfile(data);
@@ -126,6 +161,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const changePassword = async (currentPass: string, newPass: string) => {
     await api.changePassword(currentPass, newPass);
+  };
+
+  const initiateEmailChange = async (newEmail: string) => {
+    return await api.initiateEmailChange(newEmail);
+  };
+
+  const verifyEmailChange = async (challengeId: string, code: string) => {
+    const res = await api.verifyEmailChange({ challengeId, code });
+    await fetchCurrentUser();
+    return res.message;
   };
 
   const isStaffOrAdmin = Boolean(
@@ -149,6 +194,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshUser: fetchCurrentUser,
         updateProfile,
         changePassword,
+        initiateEmailChange,
+        verifyEmailChange,
       }}
     >
       {children}

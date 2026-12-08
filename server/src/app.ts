@@ -16,6 +16,7 @@ import cookieParser from 'cookie-parser';
 import bloodStockRoutes from './routes/bloodStock.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
 import notificationsRoutes from './routes/notifications.routes.js';
+import locationsRoutes from './routes/locations.routes.js';
 
 export const app = express();
 
@@ -60,6 +61,7 @@ app.use('/api/appointments', appointmentsRoutes);
 app.use('/api/blood-stock', bloodStockRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/notifications', notificationsRoutes);
+app.use('/api/locations', locationsRoutes);
 
 // Root informational endpoint
 app.get('/', (req: Request, res: Response) => {
@@ -78,6 +80,7 @@ app.get('/', (req: Request, res: Response) => {
       '/api/blood-stock',
       '/api/dashboard',
       '/api/notifications',
+      '/api/locations',
     ],
   });
 });

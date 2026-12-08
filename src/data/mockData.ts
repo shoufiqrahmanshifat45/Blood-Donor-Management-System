@@ -1,6 +1,7 @@
 // TEMPORARY DEVELOPMENT DATA - USED FOR PREVIEW ONLY
 // This data will be replaced by live REST API / database calls in subsequent stages.
 
+import bdLocations from './bangladeshLocations.json';
 import {
   StatMetric,
   BloodGroupCount,
@@ -142,18 +143,21 @@ export const DONOR_REGISTRATION_TRENDS: RegistrationTrendPoint[] = [
   { month: 'Oct', newDonors: 138, totalDonors: 204 },
 ];
 
-export const BANGLADESH_DISTRICTS = [
-  'Dhaka', 'Chattogram', 'Sylhet', 'Rajshahi', 'Khulna', 'Barishal', 'Rangpur', 'Mymensingh',
-  'Comilla', 'Gazipur', 'Narayanganj', 'Bogra', 'Jessore', 'Cox\'s Bazar'
-];
+export const BANGLADESH_DISTRICTS: string[] = [...bdLocations.districts]
+  .map((d) => d.name)
+  .sort((a, b) => a.localeCompare(b));
 
-export const BANGLADESH_THANAS: Record<string, string[]> = {
-  'Dhaka': ['Dhanmondi', 'Gulshan', 'Mirpur', 'Uttara', 'Mohakhali', 'Badda', 'Tejgaon', 'Shahbagh', 'Motijheel', 'Banani', 'Khilgaon'],
-  'Chattogram': ['Pahartali', 'Panchlaish', 'Kotwali', 'Khulshi', 'Halishahar', 'Agrabad', 'Bakalia'],
-  'Sylhet': ['Kotwali', 'Jalalabad', 'South Surma', 'Osmani Nagar'],
-  'Rajshahi': ['Boalia', 'Motihar', 'Rajpara', 'Shah Makhdum'],
-  'Khulna': ['Khalishpur', 'Daulatpur', 'Sonadanga', 'Kotwali'],
-};
+export const BANGLADESH_THANAS: Record<string, string[]> = bdLocations.districts.reduce(
+  (acc, dist) => {
+    const names = bdLocations.upazilas
+      .filter((u) => u.districtId === dist.id)
+      .map((u) => u.name)
+      .sort((a, b) => a.localeCompare(b));
+    acc[dist.name] = names.length > 0 ? names : ['Sadar'];
+    return acc;
+  },
+  {} as Record<string, string[]>
+);
 
 // Complete 8 Blood Group Compatibility Matrix (Universal Donor: O-, Universal Recipient: AB+)
 export const BLOOD_COMPATIBILITY: Record<string, { canDonateTo: string[]; canReceiveFrom: string[]; desc: string }> = {

@@ -6,10 +6,12 @@ import { env } from '../config/env.js';
 import {
   BadRequestError,
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   ServiceUnavailableError,
   UnauthorizedError,
 } from '../utils/errors.js';
+import { locationsService, AddressInput } from './locations.service.js';
 import {
   toPrismaBloodGroup,
   toPrismaGender,
@@ -137,7 +139,7 @@ export class AuthService {
   }
 
   /**
-   * Get current user profile with linked donor profile if any
+   * Get current user profile with linked donor profile and structured Bangladesh addresses
    */
   async getProfile(userId: string) {
     const isDbConnected = await checkDatabaseConnection();
@@ -154,6 +156,33 @@ export class AuthService {
         role: true,
         phone: true,
         avatarUrl: true,
+        dateOfBirth: true,
+        gender: true,
+        presentDivisionId: true,
+        presentDivisionName: true,
+        presentDistrictId: true,
+        presentDistrictName: true,
+        presentUpazilaId: true,
+        presentUpazilaName: true,
+        presentUnionId: true,
+        presentUnionName: true,
+        presentVillageArea: true,
+        presentHouseRoad: true,
+        presentPostalCode: true,
+        presentAddressDetails: true,
+        sameAsPresentAddress: true,
+        permanentDivisionId: true,
+        permanentDivisionName: true,
+        permanentDistrictId: true,
+        permanentDistrictName: true,
+        permanentUpazilaId: true,
+        permanentUpazilaName: true,
+        permanentUnionId: true,
+        permanentUnionName: true,
+        permanentVillageArea: true,
+        permanentHouseRoad: true,
+        permanentPostalCode: true,
+        permanentAddressDetails: true,
         isActive: true,
         lastLoginAt: true,
         createdAt: true,
@@ -166,10 +195,18 @@ export class AuthService {
             district: true,
             thana: true,
             address: true,
+            divisionId: true,
+            divisionName: true,
+            districtId: true,
+            upazilaId: true,
+            unionId: true,
+            unionName: true,
+            postalCode: true,
             status: true,
             isAvailable: true,
             readyForEmergency: true,
             totalDonations: true,
+            weightKg: true,
             lastDonationDate: true,
             nextEligibleDate: true,
           },
@@ -182,7 +219,46 @@ export class AuthService {
     }
 
     return {
-      ...user,
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
+      dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString().split('T')[0] : null,
+      gender: user.gender ? fromPrismaGender(user.gender) : user.donorProfile ? fromPrismaGender(user.donorProfile.gender) : null,
+      presentAddress: {
+        divisionId: user.presentDivisionId,
+        divisionName: user.presentDivisionName,
+        districtId: user.presentDistrictId,
+        districtName: user.presentDistrictName,
+        upazilaId: user.presentUpazilaId,
+        upazilaName: user.presentUpazilaName,
+        unionId: user.presentUnionId,
+        unionName: user.presentUnionName,
+        villageArea: user.presentVillageArea,
+        houseRoad: user.presentHouseRoad,
+        postalCode: user.presentPostalCode,
+        details: user.presentAddressDetails,
+      },
+      sameAsPresentAddress: user.sameAsPresentAddress,
+      permanentAddress: {
+        divisionId: user.permanentDivisionId,
+        divisionName: user.permanentDivisionName,
+        districtId: user.permanentDistrictId,
+        districtName: user.permanentDistrictName,
+        upazilaId: user.permanentUpazilaId,
+        upazilaName: user.permanentUpazilaName,
+        unionId: user.permanentUnionId,
+        unionName: user.permanentUnionName,
+        villageArea: user.permanentVillageArea,
+        houseRoad: user.permanentHouseRoad,
+        postalCode: user.permanentPostalCode,
+        details: user.permanentAddressDetails,
+      },
+      isActive: user.isActive,
+      lastLoginAt: user.lastLoginAt,
+      createdAt: user.createdAt,
       donorProfile: user.donorProfile
         ? {
             ...user.donorProfile,
@@ -202,7 +278,8 @@ export class AuthService {
   }
 
   /**
-   * Update profile fields (name, email, phone, avatarUrl) and optional linked donor profile
+   * Update profile fields (name, phone, avatarUrl, dateOfBirth, gender, addresses)
+   * and optional linked donor profile. Regular members cannot bypass email verification here.
    */
   async updateProfile(
     userId: string,
@@ -211,7 +288,12 @@ export class AuthService {
       email?: string;
       phone?: string | null;
       avatarUrl?: string | null;
+      dateOfBirth?: string | null;
+      gender?: string | null;
       role?: Role;
+      presentAddress?: AddressInput;
+      permanentAddress?: AddressInput;
+      sameAsPresentAddress?: boolean;
       donor?: {
         bloodGroup?: string;
         gender?: string;
@@ -219,6 +301,13 @@ export class AuthService {
         district?: string;
         thana?: string;
         address?: string | null;
+        divisionId?: number | null;
+        divisionName?: string | null;
+        districtId?: number | null;
+        upazilaId?: number | null;
+        unionId?: number | null;
+        unionName?: string | null;
+        postalCode?: string | null;
         totalDonations?: number;
         readyForEmergency?: boolean;
         isAvailable?: boolean;
@@ -238,10 +327,19 @@ export class AuthService {
       throw new NotFoundError('User profile not found.');
     }
 
+    const isAdmin = currentUser.role === 'ADMIN' || currentUser.role === 'SUPER_ADMIN';
+
     let finalEmail = currentUser.email;
     if (data.email) {
       const normalizedEmail = data.email.trim().toLowerCase();
       if (normalizedEmail !== currentUser.email.toLowerCase()) {
+        // Regular members must verify new emails via /api/auth/email-change/initiate + /verify
+        if (!isAdmin) {
+          throw new ForbiddenError(
+            'Email address changes require verification. Please use the Change Email verification workflow.'
+          );
+        }
+
         const existingEmailUser = await prisma.user.findUnique({
           where: { email: normalizedEmail },
         });
@@ -249,10 +347,8 @@ export class AuthService {
           const isSamePerson =
             existingEmailUser.name.trim().toLowerCase() === currentUser.name.trim().toLowerCase() ||
             (existingEmailUser.phone && currentUser.phone && existingEmailUser.phone.trim() === currentUser.phone.trim());
-          const isAdmin = currentUser.role === 'ADMIN' || currentUser.role === 'SUPER_ADMIN';
 
           if (isAdmin && isSamePerson) {
-            // Deduplicate: Clean up orphaned duplicate shell user if it has no active dependencies
             const [hasRequests, hasDonations] = await Promise.all([
               prisma.bloodRequest.count({ where: { requesterId: existingEmailUser.id } }),
               prisma.bloodDonation.count({ where: { verifiedById: existingEmailUser.id } }),
@@ -280,9 +376,68 @@ export class AuthService {
       }
     }
 
-    const finalPhone = data.phone !== undefined ? (data.phone?.trim() || null) : currentUser.phone;
+    // Single source of truth for Date of Birth -> Age
+    let parsedDob: Date | null | undefined = undefined;
+    let derivedAge: number | undefined = undefined;
+    if (data.dateOfBirth !== undefined) {
+      if (!data.dateOfBirth) {
+        parsedDob = null;
+      } else {
+        const dob = new Date(data.dateOfBirth);
+        if (Number.isNaN(dob.getTime())) {
+          throw new BadRequestError('Invalid date of birth.');
+        }
+        const ageYears = this.calculateAge(dob);
+        if (ageYears < 13 || ageYears > 100) {
+          throw new BadRequestError('Date of birth must represent an age between 13 and 100 years.');
+        }
+        if (data.donor && (ageYears < 18 || ageYears > 65)) {
+          throw new BadRequestError('Registered blood donors must be between 18 and 65 years old.');
+        }
+        parsedDob = dob;
+        derivedAge = ageYears;
+      }
+    }
 
-    // Update User core fields
+    // Validate Present Address & Permanent Address hierarchies
+    const resolvedPresent = data.presentAddress
+      ? await locationsService.resolveAndValidateAddress(data.presentAddress, 'Present Address')
+      : undefined;
+
+    const effectiveSameAsPresent =
+      data.sameAsPresentAddress !== undefined
+        ? data.sameAsPresentAddress
+        : currentUser.sameAsPresentAddress;
+
+    let resolvedPermanent = data.permanentAddress
+      ? await locationsService.resolveAndValidateAddress(data.permanentAddress, 'Permanent Address')
+      : undefined;
+
+    if (effectiveSameAsPresent) {
+      resolvedPermanent = resolvedPresent ?? {
+        divisionId: currentUser.presentDivisionId,
+        divisionName: currentUser.presentDivisionName,
+        districtId: currentUser.presentDistrictId,
+        districtName: currentUser.presentDistrictName,
+        upazilaId: currentUser.presentUpazilaId,
+        upazilaName: currentUser.presentUpazilaName,
+        unionId: currentUser.presentUnionId,
+        unionName: currentUser.presentUnionName,
+        villageArea: currentUser.presentVillageArea,
+        houseRoad: currentUser.presentHouseRoad,
+        postalCode: currentUser.presentPostalCode,
+        details: currentUser.presentAddressDetails,
+      };
+    }
+
+    const finalPhone = data.phone !== undefined ? (data.phone?.trim() || null) : currentUser.phone;
+    const resolvedGender = data.gender
+      ? toPrismaGender(data.gender)
+      : data.donor?.gender
+      ? toPrismaGender(data.donor.gender)
+      : undefined;
+
+    // Update User core + personal + address fields
     await prisma.user.update({
       where: { id: userId },
       data: {
@@ -290,7 +445,44 @@ export class AuthService {
         ...(data.email ? { email: finalEmail } : {}),
         ...(data.phone !== undefined ? { phone: finalPhone } : {}),
         ...(data.avatarUrl !== undefined ? { avatarUrl: data.avatarUrl } : {}),
-        ...(data.role && (currentUser.role === 'SUPER_ADMIN' || currentUser.role === 'ADMIN') ? { role: data.role as Role } : {}),
+        ...(parsedDob !== undefined ? { dateOfBirth: parsedDob } : {}),
+        ...(data.gender === null ? { gender: null } : resolvedGender ? { gender: resolvedGender } : {}),
+        ...(data.role && isAdmin ? { role: data.role as Role } : {}),
+        ...(data.sameAsPresentAddress !== undefined
+          ? { sameAsPresentAddress: data.sameAsPresentAddress }
+          : {}),
+        ...(resolvedPresent
+          ? {
+              presentDivisionId: resolvedPresent.divisionId,
+              presentDivisionName: resolvedPresent.divisionName,
+              presentDistrictId: resolvedPresent.districtId,
+              presentDistrictName: resolvedPresent.districtName,
+              presentUpazilaId: resolvedPresent.upazilaId,
+              presentUpazilaName: resolvedPresent.upazilaName,
+              presentUnionId: resolvedPresent.unionId,
+              presentUnionName: resolvedPresent.unionName,
+              presentVillageArea: resolvedPresent.villageArea,
+              presentHouseRoad: resolvedPresent.houseRoad,
+              presentPostalCode: resolvedPresent.postalCode,
+              presentAddressDetails: resolvedPresent.details,
+            }
+          : {}),
+        ...(resolvedPermanent
+          ? {
+              permanentDivisionId: resolvedPermanent.divisionId,
+              permanentDivisionName: resolvedPermanent.divisionName,
+              permanentDistrictId: resolvedPermanent.districtId,
+              permanentDistrictName: resolvedPermanent.districtName,
+              permanentUpazilaId: resolvedPermanent.upazilaId,
+              permanentUpazilaName: resolvedPermanent.upazilaName,
+              permanentUnionId: resolvedPermanent.unionId,
+              permanentUnionName: resolvedPermanent.unionName,
+              permanentVillageArea: resolvedPermanent.villageArea,
+              permanentHouseRoad: resolvedPermanent.houseRoad,
+              permanentPostalCode: resolvedPermanent.postalCode,
+              permanentAddressDetails: resolvedPermanent.details,
+            }
+          : {}),
       },
     });
 
@@ -316,20 +508,31 @@ export class AuthService {
       }
     } catch {}
 
+    // Format summary address string from presentAddress if available
+    const formattedPresentAddress = resolvedPresent
+      ? [
+          resolvedPresent.houseRoad,
+          resolvedPresent.villageArea,
+          resolvedPresent.unionName,
+          resolvedPresent.postalCode ? `Post: ${resolvedPresent.postalCode}` : null,
+          resolvedPresent.details,
+        ]
+          .filter(Boolean)
+          .join(', ') || null
+      : undefined;
+
     // If donor details provided, update or create linked donor profile
     if (data.donor) {
       let existingDonor = await prisma.donor.findUnique({
         where: { userId },
       });
 
-      // If no donor currently linked to this user, check if an unlinked donor profile exists with this phone
       if (!existingDonor && finalPhone) {
         const donorByPhone = await prisma.donor.findUnique({
           where: { phone: finalPhone },
         });
         if (donorByPhone) {
           if (!donorByPhone.userId) {
-            // Claim and link this existing donor record to this user account
             existingDonor = await prisma.donor.update({
               where: { id: donorByPhone.id },
               data: { userId },
@@ -340,6 +543,17 @@ export class AuthService {
         }
       }
 
+      const syncedDistrict =
+        resolvedPresent?.districtName ||
+        data.donor.district?.trim() ||
+        currentUser.presentDistrictName ||
+        undefined;
+      const syncedThana =
+        resolvedPresent?.upazilaName ||
+        data.donor.thana?.trim() ||
+        currentUser.presentUpazilaName ||
+        undefined;
+
       if (existingDonor) {
         const donorUpdate: any = {};
         if (data.name) donorUpdate.name = data.name.trim();
@@ -347,10 +561,32 @@ export class AuthService {
         if (finalPhone) donorUpdate.phone = finalPhone;
         if (data.donor.bloodGroup) donorUpdate.bloodGroup = toPrismaBloodGroup(data.donor.bloodGroup);
         if (data.donor.gender) donorUpdate.gender = toPrismaGender(data.donor.gender);
-        if (data.donor.age) donorUpdate.age = data.donor.age;
-        if (data.donor.district) donorUpdate.district = data.donor.district.trim();
-        if (data.donor.thana) donorUpdate.thana = data.donor.thana.trim();
-        if (data.donor.address !== undefined) donorUpdate.address = data.donor.address?.trim() || null;
+        else if (resolvedGender) donorUpdate.gender = resolvedGender;
+        if (derivedAge !== undefined) donorUpdate.age = derivedAge;
+        else if (data.donor.age) donorUpdate.age = data.donor.age;
+        if (syncedDistrict) donorUpdate.district = syncedDistrict;
+        if (syncedThana) donorUpdate.thana = syncedThana;
+        if (formattedPresentAddress !== undefined) donorUpdate.address = formattedPresentAddress;
+        else if (data.donor.address !== undefined) donorUpdate.address = data.donor.address?.trim() || null;
+
+        if (resolvedPresent) {
+          donorUpdate.divisionId = resolvedPresent.divisionId;
+          donorUpdate.divisionName = resolvedPresent.divisionName;
+          donorUpdate.districtId = resolvedPresent.districtId;
+          donorUpdate.upazilaId = resolvedPresent.upazilaId;
+          donorUpdate.unionId = resolvedPresent.unionId;
+          donorUpdate.unionName = resolvedPresent.unionName;
+          donorUpdate.postalCode = resolvedPresent.postalCode;
+        } else {
+          if (data.donor.divisionId !== undefined) donorUpdate.divisionId = data.donor.divisionId;
+          if (data.donor.divisionName !== undefined) donorUpdate.divisionName = data.donor.divisionName;
+          if (data.donor.districtId !== undefined) donorUpdate.districtId = data.donor.districtId;
+          if (data.donor.upazilaId !== undefined) donorUpdate.upazilaId = data.donor.upazilaId;
+          if (data.donor.unionId !== undefined) donorUpdate.unionId = data.donor.unionId;
+          if (data.donor.unionName !== undefined) donorUpdate.unionName = data.donor.unionName;
+          if (data.donor.postalCode !== undefined) donorUpdate.postalCode = data.donor.postalCode;
+        }
+
         if (data.donor.weightKg !== undefined) donorUpdate.weightKg = data.donor.weightKg;
         if (data.donor.totalDonations !== undefined) {
           donorUpdate.totalDonations = Math.max(0, parseInt(String(data.donor.totalDonations), 10) || 0);
@@ -370,17 +606,18 @@ export class AuthService {
           throw err;
         }
       } else {
-        // User does not have a linked donor yet -> create a new Donor record linked to this user
         if (!finalPhone) {
           throw new BadRequestError('A contact phone number is required to save your donor registration.');
         }
 
         const donorName = (data.name?.trim() || currentUser.name).trim();
         const bloodGroup = data.donor.bloodGroup ? toPrismaBloodGroup(data.donor.bloodGroup) : toPrismaBloodGroup('O+');
-        const gender = data.donor.gender ? toPrismaGender(data.donor.gender) : toPrismaGender('Male');
-        const age = typeof data.donor.age === 'number' && data.donor.age >= 18 ? data.donor.age : 24;
-        const district = data.donor.district?.trim() || 'Dhaka';
-        const thana = data.donor.thana?.trim() || 'Central';
+        const gender = data.donor.gender
+          ? toPrismaGender(data.donor.gender)
+          : resolvedGender || toPrismaGender('Male');
+        const age = derivedAge ?? (typeof data.donor.age === 'number' && data.donor.age >= 18 ? data.donor.age : 24);
+        const district = syncedDistrict || 'Dhaka';
+        const thana = syncedThana || 'Dhanmondi';
 
         try {
           await prisma.donor.create({
@@ -394,8 +631,18 @@ export class AuthService {
               age,
               district,
               thana,
-              address: data.donor.address?.trim() || null,
-              totalDonations: data.donor.totalDonations !== undefined ? Math.max(0, parseInt(String(data.donor.totalDonations), 10) || 0) : 0,
+              address: formattedPresentAddress ?? data.donor.address?.trim() ?? null,
+              divisionId: resolvedPresent?.divisionId ?? data.donor.divisionId ?? null,
+              divisionName: resolvedPresent?.divisionName ?? data.donor.divisionName ?? null,
+              districtId: resolvedPresent?.districtId ?? data.donor.districtId ?? null,
+              upazilaId: resolvedPresent?.upazilaId ?? data.donor.upazilaId ?? null,
+              unionId: resolvedPresent?.unionId ?? data.donor.unionId ?? null,
+              unionName: resolvedPresent?.unionName ?? data.donor.unionName ?? null,
+              postalCode: resolvedPresent?.postalCode ?? data.donor.postalCode ?? null,
+              totalDonations:
+                data.donor.totalDonations !== undefined
+                  ? Math.max(0, parseInt(String(data.donor.totalDonations), 10) || 0)
+                  : 0,
               readyForEmergency: data.donor.readyForEmergency !== undefined ? data.donor.readyForEmergency : true,
               isAvailable: data.donor.isAvailable !== undefined ? data.donor.isAvailable : true,
               weightKg: data.donor.weightKg || null,
@@ -408,18 +655,45 @@ export class AuthService {
           throw err;
         }
       }
-    } else if (data.email && finalEmail !== currentUser.email) {
-      // If email changed without donor payload, sync email to linked donor profile if exists
+    } else {
+      // Sync updated personal/present-address info to existing linked donor profile if present
       const userDonor = await prisma.donor.findUnique({ where: { userId } });
       if (userDonor) {
-        await prisma.donor.update({
-          where: { id: userDonor.id },
-          data: { email: finalEmail },
-        });
+        const syncUpdate: any = {};
+        if (data.name) syncUpdate.name = data.name.trim();
+        if (data.email && finalEmail !== currentUser.email) syncUpdate.email = finalEmail;
+        if (finalPhone) syncUpdate.phone = finalPhone;
+        if (resolvedGender) syncUpdate.gender = resolvedGender;
+        if (derivedAge !== undefined && derivedAge >= 18 && derivedAge <= 65) syncUpdate.age = derivedAge;
+        if (resolvedPresent) {
+          if (resolvedPresent.districtName) syncUpdate.district = resolvedPresent.districtName;
+          if (resolvedPresent.upazilaName) syncUpdate.thana = resolvedPresent.upazilaName;
+          if (formattedPresentAddress !== undefined) syncUpdate.address = formattedPresentAddress;
+          syncUpdate.divisionId = resolvedPresent.divisionId;
+          syncUpdate.divisionName = resolvedPresent.divisionName;
+          syncUpdate.districtId = resolvedPresent.districtId;
+          syncUpdate.upazilaId = resolvedPresent.upazilaId;
+          syncUpdate.unionId = resolvedPresent.unionId;
+          syncUpdate.unionName = resolvedPresent.unionName;
+          syncUpdate.postalCode = resolvedPresent.postalCode;
+        }
+        if (Object.keys(syncUpdate).length > 0) {
+          await prisma.donor.update({ where: { id: userDonor.id }, data: syncUpdate });
+        }
       }
     }
 
     return this.getProfile(userId);
+  }
+
+  private calculateAge(dob: Date): number {
+    const now = new Date();
+    let age = now.getUTCFullYear() - dob.getUTCFullYear();
+    const monthDiff = now.getUTCMonth() - dob.getUTCMonth();
+    if (monthDiff < 0 || (monthDiff === 0 && now.getUTCDate() < dob.getUTCDate())) {
+      age--;
+    }
+    return age;
   }
 
   /**

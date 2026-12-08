@@ -7,6 +7,7 @@ import { env } from '../config/env.js';
 import { notificationService } from './notification.service.js';
 import {
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   ServiceUnavailableError,
@@ -344,6 +345,232 @@ export class VerificationService {
     return {
       success: true,
       message: 'Password reset successful. You may now sign in with your new password.',
+    };
+  }
+
+  /**
+   * Step 1 of Member Email Change:
+   * Validates authentication, prevents admin/super-admin modification, checks duplicate email,
+   * and issues a single-use expiring verification challenge to the NEW email address.
+   */
+  async initiateEmailChange(userId: string, newEmail: string) {
+    const isDbConnected = await checkDatabaseConnection();
+    if (!isDbConnected) {
+      throw new ServiceUnavailableError('Database service unavailable.');
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundError('User account not found.');
+    }
+    if (!user.isActive) {
+      throw new ForbiddenError('Your account is deactivated.');
+    }
+
+    // Keep Super Admin and organization staff accounts completely unaffected by member self-service email change
+    if (ORGANIZATION_ROLES.includes(user.role)) {
+      throw new ForbiddenError(
+        'Administrator and organization staff account emails are protected and cannot be changed via member self-service.'
+      );
+    }
+
+    const normalizedNewEmail = newEmail.trim().toLowerCase();
+    if (normalizedNewEmail === user.email.toLowerCase()) {
+      throw new BadRequestError('The new email address must be different from your current email address.');
+    }
+
+    // Prevent duplicate email addresses across users and legacy admin_users
+    const [existingUser, existingAdmin] = await Promise.all([
+      prisma.user.findUnique({ where: { email: normalizedNewEmail }, select: { id: true } }),
+      prisma.adminUser.findUnique({ where: { email: normalizedNewEmail }, select: { id: true } }),
+    ]);
+
+    if ((existingUser && existingUser.id !== userId) || existingAdmin) {
+      throw new ConflictError('This email address is already registered to another account.');
+    }
+
+    // Rate limit email-change verification challenges per user
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    const recentCount = await prisma.verificationChallenge.count({
+      where: {
+        userId: user.id,
+        purpose: VerificationPurpose.EMAIL_CHANGE,
+        createdAt: { gte: fifteenMinutesAgo },
+      },
+    });
+    const maxChallenges = env.NODE_ENV === 'production' ? 5 : 50;
+    if (recentCount >= maxChallenges) {
+      throw new BadRequestError('Too many email change requests. Please wait a few minutes before trying again.');
+    }
+
+    // Invalidate existing unused email-change challenges for this user
+    await prisma.verificationChallenge.updateMany({
+      where: {
+        userId: user.id,
+        purpose: VerificationPurpose.EMAIL_CHANGE,
+        isUsed: false,
+      },
+      data: { isUsed: true },
+    });
+
+    const rawCode = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = await bcrypt.hash(rawCode, 10);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    const challenge = await prisma.verificationChallenge.create({
+      data: {
+        userId: user.id,
+        codeHash,
+        targetEmail: normalizedNewEmail,
+        purpose: VerificationPurpose.EMAIL_CHANGE,
+        expiresAt,
+        attempts: 0,
+        maxAttempts: 5,
+        isUsed: false,
+      },
+    });
+
+    if (env.NODE_ENV !== 'production') {
+      devCodeMemory.set(challenge.id, rawCode);
+    }
+
+    const dispatchResult = await notificationService.sendVerificationCode(
+      normalizedNewEmail,
+      rawCode,
+      'EMAIL_CHANGE'
+    );
+    const maskedEmail = notificationService.maskEmail(normalizedNewEmail);
+    const providerStatus = notificationService.getProviderStatus();
+
+    return {
+      success: true,
+      challengeId: challenge.id,
+      maskedEmail,
+      expiresInSeconds: 900,
+      delivered: dispatchResult.delivered,
+      provider: dispatchResult.provider,
+      providerConfigured: providerStatus.configured,
+      message: dispatchResult.message,
+    };
+  }
+
+  /**
+   * Step 2 of Member Email Change:
+   * Validates ownership, single-use code, expiry, and attempt limit,
+   * then updates the existing user's email without creating any duplicate account.
+   */
+  async verifyEmailChange(userId: string, data: { challengeId: string; code: string }) {
+    const isDbConnected = await checkDatabaseConnection();
+    if (!isDbConnected) {
+      throw new ServiceUnavailableError('Database service unavailable.');
+    }
+
+    const challenge = await prisma.verificationChallenge.findUnique({
+      where: { id: data.challengeId },
+      include: { user: true },
+    });
+
+    if (!challenge || challenge.purpose !== VerificationPurpose.EMAIL_CHANGE) {
+      throw new BadRequestError('Invalid or expired email verification challenge.');
+    }
+
+    // Strict ownership enforcement: member can only verify their own challenge
+    if (challenge.userId !== userId) {
+      throw new ForbiddenError('You are not authorized to verify another member’s email change request.');
+    }
+
+    if (ORGANIZATION_ROLES.includes(challenge.user.role)) {
+      throw new ForbiddenError('Administrator and organization staff account emails cannot be changed via this endpoint.');
+    }
+
+    if (challenge.isUsed) {
+      throw new BadRequestError('This verification code has already been used. Please request a new code.');
+    }
+
+    if (new Date() > challenge.expiresAt) {
+      throw new BadRequestError('This verification code has expired. Please request a new code.');
+    }
+
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new BadRequestError('Maximum verification attempts exceeded. Please initiate a new email change.');
+    }
+
+    const updatedAttempts = challenge.attempts + 1;
+    await prisma.verificationChallenge.update({
+      where: { id: challenge.id },
+      data: { attempts: updatedAttempts },
+    });
+
+    const isCodeValid = await bcrypt.compare(data.code.trim(), challenge.codeHash);
+    if (!isCodeValid) {
+      const remaining = challenge.maxAttempts - updatedAttempts;
+      if (remaining <= 0) {
+        throw new BadRequestError('Invalid verification code. Maximum attempts reached. Please request a new code.');
+      }
+      throw new BadRequestError(`Invalid verification code. ${remaining} attempt(s) remaining.`);
+    }
+
+    const targetEmail = challenge.targetEmail?.trim().toLowerCase();
+    if (!targetEmail) {
+      throw new BadRequestError('Verification challenge is missing the target email address.');
+    }
+
+    // Re-check uniqueness and linked donor, then apply atomically via batch $transaction (PgBouncer-safe)
+    const [conflictUser, conflictAdmin, linkedDonor] = await Promise.all([
+      prisma.user.findUnique({ where: { email: targetEmail }, select: { id: true } }),
+      prisma.adminUser.findUnique({ where: { email: targetEmail }, select: { id: true } }),
+      prisma.donor.findUnique({ where: { userId }, select: { id: true } }),
+    ]);
+
+    if ((conflictUser && conflictUser.id !== userId) || conflictAdmin) {
+      throw new ConflictError('This email address is already registered to another account.');
+    }
+
+    const txOps: any[] = [
+      prisma.verificationChallenge.update({
+        where: { id: challenge.id },
+        data: { isUsed: true },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: { email: targetEmail },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          phone: true,
+          avatarUrl: true,
+          isActive: true,
+          createdAt: true,
+        },
+      }),
+    ];
+
+    if (linkedDonor) {
+      txOps.push(
+        prisma.donor.update({
+          where: { id: linkedDonor.id },
+          data: { email: targetEmail },
+        })
+      );
+    }
+
+    const txResults = await prisma.$transaction(txOps);
+    const updatedUser = txResults[1];
+
+    devCodeMemory.delete(challenge.id);
+
+    const token = jwt.sign(
+      { userId: updatedUser.id, email: updatedUser.email, role: updatedUser.role },
+      env.JWT_SECRET,
+      { expiresIn: env.JWT_EXPIRES_IN as any }
+    );
+
+    return {
+      user: updatedUser,
+      token,
+      message: 'Email address verified and updated successfully.',
     };
   }
 
