@@ -8,10 +8,12 @@ import {
   CartesianGrid,
   Tooltip,
   LabelList,
+  Cell,
 } from 'recharts';
 import { BloodGroupCount } from '../../types/dashboard';
 import { ChartCard } from '../common/ChartCard';
 import { useTheme } from '../../context/ThemeContext';
+import { getBloodGroupColor } from '../../utils/bloodGroupColors';
 
 interface DonorsByBloodGroupChartProps {
   data: BloodGroupCount[];
@@ -57,10 +59,13 @@ export const DonorsByBloodGroupChart: React.FC<DonorsByBloodGroupChartProps> = (
             />
             <Bar
               dataKey="count"
-              fill="#ef4444"
+              fill="#EF4444"
               radius={[3, 3, 0, 0]}
               maxBarSize={26}
             >
+              {data.map((entry) => (
+                <Cell key={entry.bloodGroup} fill={getBloodGroupColor(entry.bloodGroup).hex} />
+              ))}
               <LabelList
                 dataKey="count"
                 position="top"

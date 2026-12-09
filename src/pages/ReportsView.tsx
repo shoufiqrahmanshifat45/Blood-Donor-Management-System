@@ -16,6 +16,7 @@ import {
 import { useNotification } from '../context/NotificationContext';
 import { useDashboardData } from '../hooks/useDashboardData';
 import { generateReportPDF } from '../utils/pdfExport';
+import { getBloodGroupColor } from '../utils/bloodGroupColors';
 import { api } from '../services/api';
 import { ReportType } from '../types/api';
 import { ChartSkeleton, TableSkeleton } from '../components/common/LoadingSkeleton';
@@ -318,7 +319,9 @@ export const ReportsView: React.FC = () => {
                   >
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-2">
-                        <span className="w-7 h-7 rounded-lg bg-red-100 dark:bg-red-950/80 text-red-600 dark:text-red-400 font-extrabold text-xs flex items-center justify-center">
+                        <span
+                          className={`w-7 h-7 rounded-lg font-extrabold text-xs flex items-center justify-center border ${getBloodGroupColor(item.bloodGroup).badge}`}
+                        >
                           {item.bloodGroup}
                         </span>
                         <span className="text-xs font-bold text-slate-800 dark:text-slate-200">

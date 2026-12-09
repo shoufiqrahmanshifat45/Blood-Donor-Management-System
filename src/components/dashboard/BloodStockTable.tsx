@@ -18,8 +18,7 @@ export const BloodStockTable: React.FC<BloodStockTableProps> = ({ stock, onViewA
         const colorDef = getBloodGroupColor(item.bloodGroup);
         return (
           <span
-            style={{ backgroundColor: colorDef.hex }}
-            className="w-[34px] h-[22px] rounded text-[10.5px] font-bold text-white shadow-xs inline-flex items-center justify-center shrink-0 tracking-tight"
+            className={`w-[34px] h-[22px] rounded text-[10.5px] font-bold shadow-xs border inline-flex items-center justify-center shrink-0 tracking-tight ${colorDef.badge}`}
           >
             {item.bloodGroup}
           </span>

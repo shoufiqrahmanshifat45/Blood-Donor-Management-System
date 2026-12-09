@@ -22,6 +22,7 @@ import { api } from '../services/api';
 import { DetailedAppointment, DetailedDonor } from '../data/mockData';
 import { AppointmentStatus, BloodRequestItem } from '../types/api';
 import { useNotification } from '../context/NotificationContext';
+import { getBloodGroupColor, getBloodGroupFilterClasses } from '../utils/bloodGroupColors';
 
 interface AppointmentsViewProps {
   onNavigateTab?: (tab: string) => void;
@@ -352,11 +353,7 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
             <button
               key={grp}
               onClick={() => setBloodGroupFilter(grp)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 ${
-                bloodGroupFilter === grp
-                  ? 'bg-[#ef4444] text-white shadow-xs'
-                  : 'bg-slate-100 dark:bg-[#131d33] text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-[#182542]'
-              }`}
+              className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all shrink-0 ${getBloodGroupFilterClasses(grp, bloodGroupFilter === grp)}`}
             >
               {grp}
             </button>
@@ -431,7 +428,9 @@ export const AppointmentsView: React.FC<AppointmentsViewProps> = ({ onNavigateTa
                     </td>
 
                     <td className="py-3.5 px-4">
-                      <span className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 font-extrabold text-xs">
+                      <span
+                        className={`inline-flex items-center justify-center w-8 h-8 rounded-lg font-extrabold text-xs border ${getBloodGroupColor(apt.bloodGroup).badge}`}
+                      >
                         {apt.bloodGroup}
                       </span>
                     </td>

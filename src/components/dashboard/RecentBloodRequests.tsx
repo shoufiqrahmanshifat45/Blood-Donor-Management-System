@@ -33,10 +33,9 @@ export const RecentBloodRequests: React.FC<RecentBloodRequestsProps> = ({
               key={req.id}
               className="flex items-center justify-between gap-3 p-1 rounded-xl hover:bg-slate-50/70 dark:hover:bg-slate-800/60 transition-colors"
             >
-              {/* Equal Rectangular Shape with Unique Blood Group Color */}
+              {/* Unique Blood Group Badge */}
               <div
-                style={{ backgroundColor: colorDef.hex }}
-                className="w-[38px] h-[30px] rounded-lg inline-flex items-center justify-center font-bold text-[11.5px] text-white shrink-0 shadow-xs tracking-tight"
+                className={`w-[38px] h-[30px] rounded-lg inline-flex items-center justify-center font-bold text-[11.5px] shrink-0 shadow-xs tracking-tight border ${colorDef.badge}`}
               >
                 {req.bloodGroup}
               </div>

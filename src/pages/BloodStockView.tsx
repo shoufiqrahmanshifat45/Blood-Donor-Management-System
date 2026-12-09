@@ -120,8 +120,7 @@ export const BloodStockView: React.FC<BloodStockViewProps> = ({ onDataChange }) 
               >
                 <div className="flex items-start justify-between">
                   <span
-                    style={{ backgroundColor: colorDef.hex }}
-                    className="px-3 py-1 rounded-lg text-sm font-bold text-white shadow-xs"
+                    className={`px-3 py-1 rounded-lg text-sm font-bold shadow-xs border ${colorDef.badge}`}
                   >
                     {item.bloodGroup}
                   </span>

@@ -20,6 +20,7 @@ import { DetailedDonor, BANGLADESH_DISTRICTS, BANGLADESH_THANAS } from '../data/
 import { api } from '../services/api';
 import { useNotification } from '../context/NotificationContext';
 import { useAuth } from '../context/AuthContext';
+import { getBloodGroupColor } from '../utils/bloodGroupColors';
 
 interface DonorProfileModalProps {
   donor: DetailedDonor | null;
@@ -143,14 +144,17 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
   };
 
   const isEligible = currentDonor.status === 'Eligible';
+  const bloodGroupColor = getBloodGroupColor(currentDonor.bloodGroup);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs animate-in fade-in duration-200">
       <div className="bg-white dark:bg-[#0c1527] rounded-3xl shadow-2xl border border-slate-100 dark:border-slate-800 w-full max-w-2xl max-h-[90vh] overflow-hidden flex flex-col">
         {/* Header with Blood Group Hero */}
-        <div className="relative p-6 bg-gradient-to-r from-red-600 via-rose-600 to-red-700 text-white flex items-start justify-between">
+        <div className="relative p-6 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white flex items-start justify-between border-b border-slate-700/70">
           <div className="flex items-center gap-4">
-            <div className="w-16 h-16 rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 flex flex-col items-center justify-center text-white shadow-inner shrink-0">
+            <div
+              className={`w-16 h-16 rounded-2xl border-2 flex flex-col items-center justify-center shadow-inner shrink-0 ${bloodGroupColor.badge}`}
+            >
               <span className="text-2xl font-black tracking-tight leading-none">{currentDonor.bloodGroup}</span>
               <span className="text-[10px] font-bold uppercase tracking-wider opacity-90 mt-0.5">Group</span>
             </div>
@@ -163,7 +167,7 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
                   {currentDonor.status}
                 </span>
               </div>
-              <p className="text-xs text-red-100 mt-1 flex items-center gap-2">
+              <p className="text-xs text-slate-300 mt-1 flex items-center gap-2">
                 <span>Donor ID: {currentDonor.id?.startsWith('DNR-') ? currentDonor.id : `DNR-${currentDonor.id?.slice(0, 8).toUpperCase()}`}</span>
                 <span>•</span>
                 <span>{currentDonor.gender}, {currentDonor.age} yrs</span>
@@ -510,7 +514,15 @@ export const DonorProfileModal: React.FC<DonorProfileModalProps> = ({
                   <div className="space-y-2 text-xs">
                     {donorHistory.donations.map((dn: any) => (
                       <div key={dn.id} className="flex items-center justify-between p-2 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30">
-                        <span>{dn.units} unit(s) ({dn.bloodGroup}) · {dn.location}</span>
+                        <span className="flex items-center gap-1.5">
+                          <span>{dn.units} unit(s)</span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-md text-[10.5px] font-bold border ${getBloodGroupColor(dn.bloodGroup).badge}`}
+                          >
+                            {dn.bloodGroup}
+                          </span>
+                          <span>· {dn.location}</span>
+                        </span>
                         <span className="text-slate-400">{new Date(dn.donationDate).toLocaleDateString()}</span>
                       </div>
                     ))}

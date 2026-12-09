@@ -301,8 +301,7 @@ export const DonationsView: React.FC<DonationsViewProps> = ({ searchQuery = '', 
                       </td>
                       <td className="py-3 px-4">
                         <span
-                          style={{ backgroundColor: colorDef.hex }}
-                          className="px-2.5 py-1 rounded-md text-[11px] font-bold text-white inline-block"
+                          className={`px-2.5 py-1 rounded-md text-[11px] font-bold inline-block border ${colorDef.badge}`}
                         >
                           {d.bloodGroup}
                         </span>

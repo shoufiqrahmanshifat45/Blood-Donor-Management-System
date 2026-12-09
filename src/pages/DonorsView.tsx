@@ -26,6 +26,7 @@ import { DonorProfileModal } from './DonorProfileModal';
 import { DonorRegistrationModal } from './DonorRegistrationModal';
 import { useNotification } from '../context/NotificationContext';
 import { NotificationItem } from '../types/api';
+import { getBloodGroupColor, getBloodGroupFilterClasses } from '../utils/bloodGroupColors';
 
 interface DonorsViewProps {
   onBookAppointment?: (donor: DetailedDonor) => void;
@@ -361,11 +362,7 @@ export const DonorsView: React.FC<DonorsViewProps> = ({
                   setSelectedBloodGroup(bg);
                   setCurrentPage(1);
                 }}
-                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all shrink-0 ${
-                  isSelected
-                    ? 'sidebar-active-tab bg-[#ef4444] text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
+                className={`px-3 py-1 rounded-lg text-xs font-bold transition-all shrink-0 ${getBloodGroupFilterClasses(bg, isSelected)}`}
               >
                 {bg}
               </button>
@@ -419,7 +416,9 @@ export const DonorsView: React.FC<DonorsViewProps> = ({
                     >
                       {/* Blood Group Badge */}
                       <td className="py-3 px-4">
-                        <div className="w-9 h-9 rounded-xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 font-black flex items-center justify-center text-sm shadow-2xs border border-red-200/50 dark:border-red-900/50">
+                        <div
+                          className={`w-9 h-9 rounded-xl font-black flex items-center justify-center text-sm shadow-2xs border ${getBloodGroupColor(d.bloodGroup).badge}`}
+                        >
                           {d.bloodGroup}
                         </div>
                       </td>
@@ -580,7 +579,13 @@ export const DonorsView: React.FC<DonorsViewProps> = ({
           <div className="bg-white dark:bg-[#0f172a] rounded-2xl border border-slate-100 dark:border-slate-800 shadow-xl w-full max-w-md p-6 space-y-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-white">Confirm Donor Removal</h3>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Are you sure you want to remove <strong>{deleteTarget.name}</strong> ({deleteTarget.bloodGroup}) from the active donor directory? If this donor has historical donations or appointments, RedPulse will safely archive (soft-delete) the profile while preserving historical medical records.
+              Are you sure you want to remove <strong>{deleteTarget.name}</strong>{' '}
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[11px] font-bold border align-middle ${getBloodGroupColor(deleteTarget.bloodGroup).badge}`}
+              >
+                {deleteTarget.bloodGroup}
+              </span>{' '}
+              from the active donor directory? If this donor has historical donations or appointments, RedPulse will safely archive (soft-delete) the profile while preserving historical medical records.
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -610,8 +615,13 @@ export const DonorsView: React.FC<DonorsViewProps> = ({
             <h3 className="text-base font-bold text-slate-900 dark:text-white">
               Message Donor: {messageTarget.name}
             </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              {messageTarget.bloodGroup} · {messageTarget.phone}
+            <p className="text-xs text-slate-400 mt-0.5 flex items-center gap-2">
+              <span
+                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold border ${getBloodGroupColor(messageTarget.bloodGroup).badge}`}
+              >
+                {messageTarget.bloodGroup}
+              </span>
+              <span>{messageTarget.phone}</span>
             </p>
             <form onSubmit={handleSendDonorMessage} className="mt-4 space-y-3 text-xs">
               <div>

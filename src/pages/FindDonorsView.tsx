@@ -15,6 +15,7 @@ import { BANGLADESH_DISTRICTS, BANGLADESH_THANAS, BLOOD_COMPATIBILITY, DetailedD
 import { api } from '../services/api';
 import { DonorProfileModal } from './DonorProfileModal';
 import { useNotification } from '../context/NotificationContext';
+import { getBloodGroupColor, getBloodGroupFilterClasses } from '../utils/bloodGroupColors';
 
 interface FindDonorsViewProps {
   initialBloodGroup?: string;
@@ -118,11 +119,9 @@ export const FindDonorsView: React.FC<FindDonorsViewProps> = ({
                     key={bg}
                     type="button"
                     onClick={() => setSelectedGroup(bg)}
-                    className={`py-2.5 px-2 rounded-xl text-xs font-bold transition-all border flex flex-col items-center justify-center ${
-                      isSelected
-                        ? 'sidebar-active-tab bg-[#ef4444] text-white border-transparent shadow-md shadow-red-500/25 scale-102'
-                        : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-red-400'
-                    }`}
+                    className={`py-2.5 px-2 rounded-xl text-xs font-bold transition-all flex flex-col items-center justify-center ${
+                      isSelected ? 'scale-102 ' : ''
+                    }${getBloodGroupFilterClasses(bg, isSelected)}`}
                   >
                     <span className="text-sm font-black">{bg}</span>
                     <span className="text-[9px] opacity-80 mt-0.5">
@@ -227,7 +226,7 @@ export const FindDonorsView: React.FC<FindDonorsViewProps> = ({
               {compat.canReceiveFrom.map((bg) => (
                 <span
                   key={bg}
-                  className="px-2 py-0.5 rounded-md bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold text-[11px]"
+                  className={`px-2 py-0.5 rounded-md border font-bold text-[11px] ${getBloodGroupColor(bg).badge}`}
                 >
                   {bg}
                 </span>
@@ -240,7 +239,7 @@ export const FindDonorsView: React.FC<FindDonorsViewProps> = ({
               {compat.canDonateTo.map((bg) => (
                 <span
                   key={bg}
-                  className="px-2 py-0.5 rounded-md bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 font-bold text-[11px]"
+                  className={`px-2 py-0.5 rounded-md border font-bold text-[11px] ${getBloodGroupColor(bg).badge}`}
                 >
                   {bg}
                 </span>
@@ -297,7 +296,9 @@ export const FindDonorsView: React.FC<FindDonorsViewProps> = ({
               >
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-3">
-                    <div className="w-11 h-11 rounded-xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 font-black flex items-center justify-center text-base shadow-2xs border border-red-200/50 dark:border-red-900/50">
+                    <div
+                      className={`w-11 h-11 rounded-xl font-black flex items-center justify-center text-base shadow-2xs border ${getBloodGroupColor(d.bloodGroup).badge}`}
+                    >
                       {d.bloodGroup}
                     </div>
                     <div>

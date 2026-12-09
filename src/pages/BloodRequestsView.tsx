@@ -23,6 +23,7 @@ import { BloodRequestItem, BloodGroup, RequestUrgency } from '../types/api';
 import { DetailedDonor } from '../data/mockData';
 import { useNotification } from '../context/NotificationContext';
 import { useAuth } from '../context/AuthContext';
+import { getBloodGroupColor, getBloodGroupFilterClasses } from '../utils/bloodGroupColors';
 
 interface BloodRequestsViewProps {
   onFindDonor?: (bloodGroup: string) => void;
@@ -351,11 +352,7 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
             <button
               key={bg}
               onClick={() => setSelectedGroup(bg)}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all shrink-0 ${
-                selectedGroup === bg
-                  ? 'sidebar-active-tab bg-[#ef4444] text-white shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
-              }`}
+              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all shrink-0 ${getBloodGroupFilterClasses(bg, selectedGroup === bg)}`}
             >
               {bg}
             </button>
@@ -397,11 +394,7 @@ export const BloodRequestsView: React.FC<BloodRequestsViewProps> = ({ onFindDono
                 <div className="flex items-start justify-between">
                   <div className="flex items-center gap-3">
                     <div
-                      className={`w-11 h-11 rounded-xl font-black flex items-center justify-center text-base shadow-2xs border ${
-                        ['A+', 'B+', 'O+', 'AB+'].includes(r.bloodGroup)
-                          ? 'bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 border-red-200 dark:border-red-900/50'
-                          : 'bg-blue-100 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 border-blue-200 dark:border-blue-900/50'
-                      }`}
+                      className={`w-11 h-11 rounded-xl font-black flex items-center justify-center text-base shadow-2xs border ${getBloodGroupColor(r.bloodGroup).badge}`}
                     >
                       {r.bloodGroup}
                     </div>
