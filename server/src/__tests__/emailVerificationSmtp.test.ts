@@ -55,6 +55,7 @@ describe('Email Verification & SMTP Integration Workflow', () => {
 
   after(async () => {
     notificationService.setTestTransport(null);
+    notificationService.setTestFetch(null);
     if (createdUserIds.length > 0) {
       await prisma.verificationChallenge.deleteMany({
         where: { userId: { in: createdUserIds } },

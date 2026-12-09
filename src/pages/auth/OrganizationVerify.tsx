@@ -277,17 +277,17 @@ export const OrganizationVerify: React.FC = () => {
                 )}
                 <span>
                   {delivered
-                    ? `Email Sent via ${providerName || 'SMTP'}`
+                    ? `Email Sent via ${providerName || 'Email Provider'}`
                     : providerConfigured
-                      ? `Email Delivery Issue (${providerName || 'SMTP'})`
+                      ? `Email Delivery Issue (${providerName || 'Email Provider'})`
                       : 'Email Delivery Not Configured'}
                 </span>
               </div>
               <p className="text-[11px] leading-relaxed">
                 {providerMessage ||
                   (delivered
-                    ? `Verification code accepted by ${providerName || 'SMTP provider'} for ${maskedEmail}. Check your inbox and spam folder.`
-                    : 'SMTP credentials are not configured on the backend server. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM in server environment variables.')}
+                    ? `Verification code accepted by ${providerName || 'email provider'} for ${maskedEmail}. Check your inbox and spam folder.`
+                    : 'Email delivery is not configured on the backend server. Configure RESEND_API_KEY and EMAIL_FROM (recommended for Render Free over HTTPS 443) or SMTP credentials.')}
               </p>
             </div>
           </div>

@@ -310,7 +310,7 @@ export const VerifyEmailPage: React.FC = () => {
                 {providerMessage ||
                   (delivered
                     ? `Verification email accepted by ${providerName || 'the mail provider'}. Please check your inbox and spam folder.`
-                    : 'Email delivery is currently unavailable or not configured on the backend server. Configure SMTP credentials to receive verification emails.')}
+                    : 'Email delivery is currently unavailable or not configured on the backend server. Configure RESEND_API_KEY + EMAIL_FROM (HTTPS 443) or SMTP credentials to receive verification emails.')}
               </span>
             </div>
           </div>
@@ -319,3 +319,4 @@ export const VerifyEmailPage: React.FC = () => {
     </div>
   );
 };
+

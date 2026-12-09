@@ -32,12 +32,20 @@ export interface EmailSendResult {
 
 export class NotificationService {
   private customTransport: Transporter | null = null;
+  private customFetch: typeof fetch | null = null;
 
   /**
    * Test hook: allow automated test suites to attach a local Nodemailer stream/JSON transport
    */
   setTestTransport(transport: Transporter | null) {
     this.customTransport = transport;
+  }
+
+  /**
+   * Test hook: allow automated test suites to mock Resend HTTPS fetch calls cleanly
+   */
+  setTestFetch(fetchFn: typeof fetch | null) {
+    this.customFetch = fetchFn;
   }
 
   private getSmtpConfig() {
@@ -88,14 +96,32 @@ export class NotificationService {
     });
   }
 
+  private getResendConfig() {
+    const apiKey = process.env.RESEND_API_KEY?.trim() || '';
+    const rawFrom = process.env.EMAIL_FROM?.trim() || '';
+    const fromName =
+      process.env.EMAIL_FROM_NAME?.trim() || process.env.SMTP_FROM_NAME?.trim() || 'RedPulse';
+    const configured = Boolean(apiKey && rawFrom);
+    const fromHeader = !rawFrom
+      ? ''
+      : rawFrom.includes('<')
+        ? rawFrom
+        : `${fromName} <${rawFrom}>`;
+
+    return {
+      apiKey,
+      rawFrom,
+      fromHeader,
+      configured,
+    };
+  }
+
   /**
    * Report non-sensitive provider configuration status (safe for logs, API responses, and /api/health)
    */
   getProviderStatus(): MessagingProviderStatus {
     const smtp = this.getSmtpConfig();
-    const resendApiKey = process.env.RESEND_API_KEY?.trim();
-    const emailFrom = process.env.EMAIL_FROM?.trim() || smtp.fromEmail;
-    const resendConfigured = Boolean(resendApiKey && emailFrom);
+    const resend = this.getResendConfig();
 
     if (this.customTransport) {
       return {
@@ -103,7 +129,17 @@ export class NotificationService {
         provider: 'SMTP (Nodemailer Test Transport)',
         details: 'Active Nodemailer test transport attached.',
         smtpConfigured: true,
-        resendConfigured,
+        resendConfigured: resend.configured,
+      };
+    }
+
+    if (resend.configured) {
+      return {
+        configured: true,
+        provider: 'Resend API (HTTPS 443)',
+        details: 'Configured via RESEND_API_KEY and EMAIL_FROM over HTTPS port 443.',
+        smtpConfigured: smtp.configured,
+        resendConfigured: true,
       };
     }
 
@@ -114,19 +150,9 @@ export class NotificationService {
       return {
         configured: true,
         provider: providerName,
-        details: `Configured via SMTP (${smtp.secure ? 'SSL/TLS' : 'STARTTLS'} on port ${smtp.port}).`,
+        details: `Configured via SMTP (${smtp.secure ? 'SSL/TLS' : 'STARTTLS'} on port ${smtp.port}). Note: Free cloud instances often block outbound SMTP ports 25/465/587; use RESEND_API_KEY + EMAIL_FROM for HTTPS delivery.`,
         smtpConfigured: true,
-        resendConfigured,
-      };
-    }
-
-    if (resendConfigured) {
-      return {
-        configured: true,
-        provider: 'Resend API',
-        details: 'Configured via RESEND_API_KEY and EMAIL_FROM.',
-        smtpConfigured: false,
-        resendConfigured: true,
+        resendConfigured: false,
       };
     }
 
@@ -134,17 +160,26 @@ export class NotificationService {
       configured: false,
       provider: 'None (Unconfigured)',
       details:
-        'External email delivery is not configured. Set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, and SMTP_SECURE in your backend environment variables (or RESEND_API_KEY + EMAIL_FROM).',
+        'External email delivery is not configured. Set RESEND_API_KEY and EMAIL_FROM (recommended for Render Free over HTTPS 443), or configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, and SMTP_SECURE.',
       smtpConfigured: false,
       resendConfigured: false,
     };
   }
 
   /**
-   * Verify live SMTP connectivity safely without exposing credentials.
+   * Verify active email transport startup readiness safely without exposing credentials.
+   * Skips SMTP port probing when Resend HTTPS API is active so Render Free startup never stalls on blocked SMTP ports.
    */
   async verifySmtpConnection(): Promise<{ ok: boolean; provider: string; details: string }> {
     const status = this.getProviderStatus();
+    if (status.resendConfigured && !this.customTransport) {
+      return {
+        ok: true,
+        provider: status.provider,
+        details: status.details,
+      };
+    }
+
     if (!status.smtpConfigured) {
       return {
         ok: false,
@@ -171,7 +206,10 @@ export class NotificationService {
   }
 
   /**
-   * Send a formatted email through configured Nodemailer SMTP or Resend HTTP API.
+   * Send a formatted email through the configured provider:
+   * 1. Explicit test transport (automated tests)
+   * 2. Resend HTTPS API over port 443 (primary production transport when RESEND_API_KEY & EMAIL_FROM are set)
+   * 3. Optional Nodemailer SMTP fallback (for environments with open outbound SMTP ports)
    * Distinguishes email acceptance by provider vs failure honestly.
    */
   async sendEmail(params: {
@@ -184,113 +222,81 @@ export class NotificationService {
     const masked = this.maskEmail(params.to);
     const status = this.getProviderStatus();
     const smtp = this.getSmtpConfig();
+    const resend = this.getResendConfig();
 
-    // 1. Prefer Nodemailer SMTP (or attached test transport)
-    if (this.customTransport || smtp.configured) {
-      try {
-        const transporter = this.createSmtpTransporter();
-        const fromHeader = this.customTransport
-          ? smtp.fromHeader || '"RedPulse" <no-reply@redpulse.local>'
-          : smtp.fromHeader;
-
-        const info = await transporter.sendMail({
-          from: fromHeader,
-          to: params.to,
-          subject: params.subject,
-          text: params.text,
-          ...(params.html ? { html: params.html } : {}),
-        });
-
-        const acceptedCount = Array.isArray(info.accepted) ? info.accepted.length : 1;
-        const rejectedCount = Array.isArray(info.rejected) ? info.rejected.length : 0;
-        const acceptedByProvider = acceptedCount > 0 && rejectedCount === 0;
-
-        console.log(
-          `[EMAIL DISPATCH] ${params.purposeLabel || 'Email'} to ${masked} accepted by ${status.provider} (messageId: ${info.messageId || 'n/a'})`
-        );
-
-        return {
-          delivered: acceptedByProvider,
-          acceptedByProvider,
-          provider: status.provider,
-          messageId: info.messageId,
-          message: acceptedByProvider
-            ? `Verification email accepted by ${status.provider} for ${masked}.`
-            : `Email provider rejected delivery to ${masked}.`,
-        };
-      } catch (err) {
-        console.error(
-          `[EMAIL DISPATCH ERROR] ${status.provider} failed for ${masked}:`,
-          (err as Error).message
-        );
-        return {
-          delivered: false,
-          acceptedByProvider: false,
-          provider: `${status.provider} (Failed)`,
-          message: `Email delivery failed via ${status.provider}: ${(err as Error).message}`,
-        };
-      }
+    // 1. Explicit automated test transport hook
+    if (this.customTransport) {
+      return this.sendViaSmtp(params, masked, 'SMTP (Nodemailer Test Transport)', smtp.fromHeader);
     }
 
-    // 2. Optional Resend HTTP fallback if configured
-    const resendApiKey = process.env.RESEND_API_KEY?.trim();
-    const resendFrom = process.env.EMAIL_FROM?.trim() || smtp.fromEmail;
-    if (resendApiKey && resendFrom) {
+    // 2. Primary Production Delivery: Resend HTTPS API (Port 443 — works cleanly on Render Free)
+    if (resend.configured) {
       try {
-        const res = await fetch('https://api.resend.com/emails', {
+        const httpFetch = this.customFetch || fetch;
+        const res = await httpFetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${resendApiKey}`,
+            Authorization: `Bearer ${resend.apiKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            from: resendFrom,
+            from: resend.fromHeader,
             to: [params.to],
             subject: params.subject,
             text: params.text,
             ...(params.html ? { html: params.html } : {}),
           }),
+          signal: AbortSignal.timeout(15000),
         });
 
+        const payload: any = await res.json().catch(() => null);
+
         if (res.ok) {
-          const json: any = await res.json().catch(() => ({}));
+          const messageId = payload?.id ? String(payload.id) : undefined;
           console.log(
-            `[EMAIL DISPATCH] ${params.purposeLabel || 'Email'} to ${masked} accepted by Resend API`
+            `[EMAIL DISPATCH] ${params.purposeLabel || 'Email'} to ${masked} accepted by Resend API (HTTPS 443)${messageId ? ` (id: ${messageId})` : ''}`
           );
           return {
             delivered: true,
             acceptedByProvider: true,
-            provider: 'Resend API',
-            messageId: json?.id,
-            message: `Email accepted by Resend API for ${masked}.`,
+            provider: 'Resend API (HTTPS 443)',
+            messageId,
+            message: `Verification email accepted by Resend API for ${masked}.`,
           };
         }
 
-        const errText = await res.text().catch(() => '');
+        const providerError =
+          payload?.message || payload?.error || `HTTP ${res.status} ${res.statusText || ''}`.trim();
         console.error(
-          `[EMAIL DISPATCH ERROR] Resend API failed (${res.status}) for ${masked}: ${errText}`
+          `[EMAIL DISPATCH ERROR] Resend API rejected (${res.status}) for ${masked}: ${providerError}`
         );
         return {
           delivered: false,
           acceptedByProvider: false,
-          provider: 'Resend API (Failed)',
-          message: `Resend API rejected delivery to ${masked} (HTTP ${res.status}).`,
+          provider: 'Resend API (Rejected)',
+          message: `Resend API rejected delivery to ${masked}: ${providerError}`,
         };
       } catch (err) {
+        const errMsg = (err as Error)?.message || 'Unknown network error';
         console.error(
-          `[EMAIL DISPATCH ERROR] Resend API unreachable for ${masked}:`,
-          (err as Error).message
+          `[EMAIL DISPATCH ERROR] Resend API request failed for ${masked}:`,
+          errMsg
         );
         return {
           delivered: false,
           acceptedByProvider: false,
           provider: 'Resend API (Unavailable)',
-          message: `Email delivery service unreachable while sending to ${masked}.`,
+          message: `Resend API delivery failed for ${masked}: ${errMsg}`,
         };
       }
     }
 
-    // 3. Unconfigured: honest audit log WITHOUT raw code
+    // 3. Optional Nodemailer SMTP fallback (when Resend is not configured)
+    if (smtp.configured) {
+      return this.sendViaSmtp(params, masked, status.provider, smtp.fromHeader);
+    }
+
+    // 4. Unconfigured: honest audit log WITHOUT raw code or credentials
     console.warn(
       `[SECURITY AUDIT] ${params.purposeLabel || 'Email'} generated for ${masked}, but external email provider is not configured (${status.details})`
     );
@@ -300,8 +306,65 @@ export class NotificationService {
       provider: status.provider,
       message:
         `Verification challenge created for ${masked}, but external email delivery is not configured on the server. ` +
-        `Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, and SMTP_SECURE in server environment variables.`,
+        `Configure RESEND_API_KEY and EMAIL_FROM (recommended for Render Free over HTTPS 443) or SMTP credentials.`,
     };
+  }
+
+  private async sendViaSmtp(
+    params: {
+      to: string;
+      subject: string;
+      html?: string;
+      text: string;
+      purposeLabel?: string;
+    },
+    masked: string,
+    providerLabel: string,
+    fromHeader: string
+  ): Promise<EmailSendResult> {
+    try {
+      const transporter = this.createSmtpTransporter();
+      const resolvedFrom = this.customTransport
+        ? fromHeader || '"RedPulse" <no-reply@redpulse.local>'
+        : fromHeader;
+
+      const info = await transporter.sendMail({
+        from: resolvedFrom,
+        to: params.to,
+        subject: params.subject,
+        text: params.text,
+        ...(params.html ? { html: params.html } : {}),
+      });
+
+      const acceptedCount = Array.isArray(info.accepted) ? info.accepted.length : 1;
+      const rejectedCount = Array.isArray(info.rejected) ? info.rejected.length : 0;
+      const acceptedByProvider = acceptedCount > 0 && rejectedCount === 0;
+
+      console.log(
+        `[EMAIL DISPATCH] ${params.purposeLabel || 'Email'} to ${masked} accepted by ${providerLabel} (messageId: ${info.messageId || 'n/a'})`
+      );
+
+      return {
+        delivered: acceptedByProvider,
+        acceptedByProvider,
+        provider: providerLabel,
+        messageId: info.messageId,
+        message: acceptedByProvider
+          ? `Verification email accepted by ${providerLabel} for ${masked}.`
+          : `Email provider rejected delivery to ${masked}.`,
+      };
+    } catch (err) {
+      console.error(
+        `[EMAIL DISPATCH ERROR] ${providerLabel} failed for ${masked}:`,
+        (err as Error).message
+      );
+      return {
+        delivered: false,
+        acceptedByProvider: false,
+        provider: `${providerLabel} (Failed)`,
+        message: `Email delivery failed via ${providerLabel}: ${(err as Error).message}`,
+      };
+    }
   }
 
   /**

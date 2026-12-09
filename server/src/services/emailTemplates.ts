@@ -272,3 +272,4 @@ export function renderSecurityAlertEmail(params: {
 
   return { subject: params.subject, html, text };
 }
+

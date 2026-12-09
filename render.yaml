@@ -22,6 +22,12 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_FROM_NAME
+        sync: false
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
