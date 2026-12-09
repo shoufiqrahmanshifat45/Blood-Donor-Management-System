@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { AuthController } from '../controllers/auth.controller.js';
 import { validate } from '../middleware/validate.js';
-import { authenticate } from '../middleware/auth.js';
+import { authenticate, optionalAuthenticate } from '../middleware/auth.js';
 import { authLimiter } from '../middleware/rateLimiter.js';
 import {
   registerSchema,
@@ -14,6 +14,8 @@ import {
   resetPasswordSchema,
   initiateEmailChangeSchema,
   verifyEmailChangeSchema,
+  verifyEmailSchema,
+  resendCodeSchema,
 } from '../validation/auth.schema.js';
 
 const router = Router();
@@ -55,8 +57,24 @@ router.post(
 // Development test challenge reader (only active in development)
 router.get('/dev-code/:challengeId', controller.getDevCode);
 
+// Verification code resend (supports public flows & authenticated member flows)
+router.post(
+  '/resend-code',
+  authLimiter,
+  optionalAuthenticate,
+  validate({ body: resendCodeSchema }),
+  controller.resendCode
+);
+
 // Protected routes
 router.get('/me', authenticate, controller.getCurrentUser);
+router.post(
+  '/verify-email',
+  authenticate,
+  authLimiter,
+  validate({ body: verifyEmailSchema }),
+  controller.verifyEmail
+);
 router.patch('/profile', authenticate, validate({ body: updateProfileSchema }), controller.updateProfile);
 router.patch('/change-password', authenticate, validate({ body: changePasswordSchema }), controller.changePassword);
 router.post(

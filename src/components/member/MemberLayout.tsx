@@ -304,9 +304,18 @@ export const MemberLayout: React.FC = () => {
                   {user?.name}
                 </h4>
                 <p className="text-xs text-slate-400 truncate">{user?.email}</p>
-                <div className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Verified Member
-                </div>
+                {user?.emailVerified === false ? (
+                  <Link
+                    to="/verify-email"
+                    className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5" /> Verify Email
+                  </Link>
+                ) : (
+                  <div className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Verified Member
+                  </div>
+                )}
               </div>
             </div>
           </div>

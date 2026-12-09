@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
   User,
   ShieldCheck,
@@ -12,7 +13,9 @@ import {
   X,
   RotateCcw,
   HeartPulse,
+  RefreshCw,
 } from 'lucide-react';
+import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import { MemberAddress } from '../../types/api';
@@ -119,6 +122,14 @@ export const MemberProfile: React.FC = () => {
   const [emailDelivered, setEmailDelivered] = useState(true);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [isEmailSubmitting, setIsEmailSubmitting] = useState(false);
+  const [isEmailResending, setIsEmailResending] = useState(false);
+  const [emailResendCooldown, setEmailResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (emailResendCooldown <= 0) return;
+    const t = window.setInterval(() => setEmailResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => window.clearInterval(t);
+  }, [emailResendCooldown]);
 
   const [isUpdating, setIsUpdating] = useState(false);
   const [isChangingPass, setIsChangingPass] = useState(false);
@@ -361,6 +372,7 @@ export const MemberProfile: React.FC = () => {
       setEmailMaskedTarget(res.maskedEmail);
       setEmailDelivered(res.delivered);
       setEmailProviderNote(res.message);
+      setEmailResendCooldown(60);
       setEmailStep('verify');
 
       if (res.delivered) {
@@ -374,6 +386,38 @@ export const MemberProfile: React.FC = () => {
       error('Email Change Error', msg);
     } finally {
       setIsEmailSubmitting(false);
+    }
+  };
+
+  const handleResendEmailChangeCode = async () => {
+    setEmailError(null);
+    setIsEmailResending(true);
+    try {
+      const res = await api.resendVerificationCode({
+        purpose: 'EMAIL_CHANGE',
+        challengeId: emailChallengeId || undefined,
+        email: pendingNewEmail.trim().toLowerCase() || undefined,
+      });
+      if (res.challengeId) setEmailChallengeId(res.challengeId);
+      if (res.maskedEmail) setEmailMaskedTarget(res.maskedEmail);
+      setEmailDelivered(Boolean(res.delivered));
+      setEmailProviderNote(res.message);
+      setEmailResendCooldown(res.cooldownSeconds || 60);
+      if (res.delivered) {
+        success('Verification Code Sent', res.message);
+      } else {
+        info('Email Delivery Status', res.message);
+      }
+    } catch (err: any) {
+      const retryAfter = err?.details?.retryAfterSeconds;
+      if (typeof retryAfter === 'number' && retryAfter > 0) {
+        setEmailResendCooldown(retryAfter);
+      }
+      const msg = err.message || 'Could not resend verification code.';
+      setEmailError(msg);
+      error('Resend Blocked', msg);
+    } finally {
+      setIsEmailResending(false);
     }
   };
 
@@ -461,9 +505,18 @@ export const MemberProfile: React.FC = () => {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-500 dark:text-slate-400">Verification:</span>
-                <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Verified Member
-                </span>
+                {user?.emailVerified === false ? (
+                  <Link
+                    to="/verify-email"
+                    className="inline-flex items-center gap-1 font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                  >
+                    <AlertCircle className="w-3.5 h-3.5" /> Unverified (Verify Now)
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Verified Member
+                  </span>
+                )}
               </div>
               <p className="text-[10px] text-slate-400 text-left pt-1">
                 System roles and administrative privileges are strictly organization-managed and cannot be altered by members.
@@ -592,6 +645,20 @@ export const MemberProfile: React.FC = () => {
                           {isEmailSubmitting ? 'Verifying...' : 'Verify & Update'}
                         </button>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={handleResendEmailChangeCode}
+                        disabled={isEmailResending || emailResendCooldown > 0}
+                        className="w-full py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${isEmailResending ? 'animate-spin' : ''}`} />
+                        {isEmailResending
+                          ? 'Resending Code...'
+                          : emailResendCooldown > 0
+                            ? `Resend Code (${emailResendCooldown}s)`
+                            : 'Resend Verification Code'}
+                      </button>
                     </form>
                   )}
                 </div>

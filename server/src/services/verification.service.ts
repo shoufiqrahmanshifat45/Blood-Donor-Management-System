@@ -6,6 +6,7 @@ import { prisma, checkDatabaseConnection } from '../db/prisma.js';
 import { env } from '../config/env.js';
 import { notificationService } from './notification.service.js';
 import {
+  AppError,
   BadRequestError,
   ConflictError,
   ForbiddenError,
@@ -13,6 +14,10 @@ import {
   ServiceUnavailableError,
   UnauthorizedError,
 } from '../utils/errors.js';
+
+const RESEND_COOLDOWN_MS = 60 * 1000;
+const RESEND_WINDOW_MS = 15 * 60 * 1000;
+const MAX_RESENDS_PER_WINDOW = 5;
 
 // Roles permitted to access the administrative dashboard
 const ORGANIZATION_ROLES: Role[] = [
@@ -120,7 +125,8 @@ export class VerificationService {
     const dispatchResult = await notificationService.sendVerificationCode(
       user.email,
       rawCode,
-      'ADMIN_LOGIN'
+      'ADMIN_LOGIN',
+      user.name
     );
 
     const maskedEmail = notificationService.maskEmail(user.email);
@@ -130,9 +136,14 @@ export class VerificationService {
       challengeId: challenge.id,
       maskedEmail,
       expiresInSeconds: 600,
+      cooldownSeconds: 60,
+      delivered: dispatchResult.delivered,
+      acceptedByProvider: dispatchResult.acceptedByProvider,
       provider: dispatchResult.provider,
       providerConfigured: notificationService.getProviderStatus().configured,
-      message: `A single-use verification code has been dispatched to ${maskedEmail}. Valid for 10 minutes.`,
+      message: dispatchResult.delivered
+        ? `A single-use verification code was sent to ${maskedEmail}. Valid for 10 minutes.`
+        : dispatchResult.message,
     };
   }
 
@@ -253,9 +264,15 @@ export class VerificationService {
     const user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
 
     // Prevent account enumeration by always returning generic message
+    const providerStatus = notificationService.getProviderStatus();
     if (!user) {
       return {
         success: true,
+        cooldownSeconds: 60,
+        delivered: false,
+        acceptedByProvider: false,
+        provider: providerStatus.provider,
+        providerConfigured: providerStatus.configured,
         message: 'If an account exists with this email, a reset code has been dispatched.',
       };
     }
@@ -278,6 +295,7 @@ export class VerificationService {
       data: {
         userId: user.id,
         codeHash,
+        targetEmail: user.email.toLowerCase(),
         purpose: VerificationPurpose.PASSWORD_RESET,
         expiresAt,
         attempts: 0,
@@ -286,32 +304,64 @@ export class VerificationService {
       },
     });
 
-    if (env.NODE_ENV === 'development') {
+    if (env.NODE_ENV !== 'production') {
       devCodeMemory.set(`reset_${challenge.id}`, rawCode);
+      devCodeMemory.set(challenge.id, rawCode);
     }
 
-    await notificationService.sendVerificationCode(user.email, rawCode, 'PASSWORD_RESET');
+    const dispatchResult = await notificationService.sendVerificationCode(
+      user.email,
+      rawCode,
+      'PASSWORD_RESET',
+      user.name
+    );
 
     return {
       success: true,
       challengeId: challenge.id,
-      message: 'If an account exists with this email, a reset code has been dispatched.',
+      maskedEmail: notificationService.maskEmail(user.email),
+      expiresInSeconds: 900,
+      cooldownSeconds: 60,
+      delivered: dispatchResult.delivered,
+      acceptedByProvider: dispatchResult.acceptedByProvider,
+      provider: dispatchResult.provider,
+      providerConfigured: providerStatus.configured,
+      message: dispatchResult.delivered
+        ? 'If an account exists with this email, a reset code has been dispatched.'
+        : dispatchResult.message,
     };
   }
 
   /**
    * Complete password reset with verified code
    */
-  async resetPassword(data: { challengeId: string; code: string; newPassword: string }) {
+  async resetPassword(data: { challengeId?: string; email?: string; code: string; newPassword: string }) {
     const isDbConnected = await checkDatabaseConnection();
     if (!isDbConnected) {
       throw new ServiceUnavailableError('Database service unavailable.');
     }
 
-    const challenge = await prisma.verificationChallenge.findUnique({
-      where: { id: data.challengeId },
-      include: { user: true },
-    });
+    let challenge: any = null;
+    if (data.challengeId) {
+      challenge = await prisma.verificationChallenge.findUnique({
+        where: { id: data.challengeId },
+        include: { user: true },
+      });
+    } else if (data.email) {
+      const normalizedEmail = data.email.trim().toLowerCase();
+      const user = await prisma.user.findUnique({ where: { email: normalizedEmail }, select: { id: true } });
+      if (user) {
+        challenge = await prisma.verificationChallenge.findFirst({
+          where: {
+            userId: user.id,
+            purpose: VerificationPurpose.PASSWORD_RESET,
+            isUsed: false,
+          },
+          orderBy: { createdAt: 'desc' },
+          include: { user: true },
+        });
+      }
+    }
 
     if (!challenge || challenge.purpose !== VerificationPurpose.PASSWORD_RESET) {
       throw new BadRequestError('Invalid or expired password reset request.');
@@ -331,20 +381,406 @@ export class VerificationService {
       throw new BadRequestError('Invalid reset code.');
     }
 
-    await prisma.verificationChallenge.update({
-      where: { id: challenge.id },
-      data: { isUsed: true },
-    });
-
     const newHash = await bcrypt.hash(data.newPassword, 10);
-    await prisma.user.update({
-      where: { id: challenge.userId },
-      data: { password: newHash },
+    await prisma.$transaction([
+      prisma.verificationChallenge.update({
+        where: { id: challenge.id },
+        data: { isUsed: true },
+      }),
+      prisma.user.update({
+        where: { id: challenge.userId },
+        data: { password: newHash },
+      }),
+    ]);
+
+    devCodeMemory.delete(`reset_${challenge.id}`);
+    devCodeMemory.delete(challenge.id);
+
+    await notificationService.sendSecurityNotification({
+      to: challenge.user.email,
+      recipientName: challenge.user.name,
+      subject: 'Your RedPulse Password Was Reset',
+      heading: 'Password Reset Confirmation',
+      summary:
+        'Your RedPulse account password has been successfully updated using your single-use verification code. If you did not request this reset, contact an administrator immediately.',
     });
 
     return {
       success: true,
       message: 'Password reset successful. You may now sign in with your new password.',
+    };
+  }
+
+  /**
+   * Issue a single-use member email verification challenge (after signup or resend).
+   */
+  async issueMemberEmailVerification(userId: string, email: string, name?: string) {
+    const normalizedEmail = email.trim().toLowerCase();
+
+    await prisma.verificationChallenge.updateMany({
+      where: {
+        userId,
+        purpose: VerificationPurpose.EMAIL_VERIFICATION,
+        isUsed: false,
+      },
+      data: { isUsed: true },
+    });
+
+    const rawCode = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = await bcrypt.hash(rawCode, 10);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    const challenge = await prisma.verificationChallenge.create({
+      data: {
+        userId,
+        codeHash,
+        targetEmail: normalizedEmail,
+        purpose: VerificationPurpose.EMAIL_VERIFICATION,
+        expiresAt,
+        attempts: 0,
+        maxAttempts: 5,
+        isUsed: false,
+      },
+    });
+
+    if (env.NODE_ENV !== 'production') {
+      devCodeMemory.set(challenge.id, rawCode);
+    }
+
+    const dispatchResult = await notificationService.sendVerificationCode(
+      normalizedEmail,
+      rawCode,
+      'EMAIL_VERIFICATION',
+      name
+    );
+
+    const maskedEmail = notificationService.maskEmail(normalizedEmail);
+    const providerStatus = notificationService.getProviderStatus();
+
+    return {
+      success: true,
+      challengeId: challenge.id,
+      maskedEmail,
+      expiresInSeconds: 900,
+      cooldownSeconds: 60,
+      delivered: dispatchResult.delivered,
+      acceptedByProvider: dispatchResult.acceptedByProvider,
+      provider: dispatchResult.provider,
+      providerConfigured: providerStatus.configured,
+      message: dispatchResult.delivered
+        ? `A 6-digit verification code was sent to ${maskedEmail}.`
+        : dispatchResult.message,
+    };
+  }
+
+  /**
+   * Verify newly registered member's email ownership via 6-digit code.
+   */
+  async verifyMemberEmail(userId: string, data: { challengeId?: string; code: string }) {
+    const isDbConnected = await checkDatabaseConnection();
+    if (!isDbConnected) {
+      throw new ServiceUnavailableError('Database service unavailable.');
+    }
+
+    const challenge = data.challengeId
+      ? await prisma.verificationChallenge.findUnique({
+          where: { id: data.challengeId },
+          include: { user: true },
+        })
+      : await prisma.verificationChallenge.findFirst({
+          where: {
+            userId,
+            purpose: VerificationPurpose.EMAIL_VERIFICATION,
+            isUsed: false,
+          },
+          orderBy: { createdAt: 'desc' },
+          include: { user: true },
+        });
+
+    if (!challenge || challenge.purpose !== VerificationPurpose.EMAIL_VERIFICATION) {
+      throw new BadRequestError('Invalid or expired email verification challenge.');
+    }
+
+    if (challenge.userId !== userId) {
+      throw new ForbiddenError('You are not authorized to verify another member’s email.');
+    }
+
+    if (challenge.isUsed) {
+      throw new BadRequestError('This verification code has already been used. Please request a new code.');
+    }
+
+    if (new Date() > challenge.expiresAt) {
+      throw new BadRequestError('This verification code has expired. Please request a new code.');
+    }
+
+    if (challenge.attempts >= challenge.maxAttempts) {
+      throw new BadRequestError('Maximum verification attempts exceeded. Please request a new code.');
+    }
+
+    const updatedAttempts = challenge.attempts + 1;
+    await prisma.verificationChallenge.update({
+      where: { id: challenge.id },
+      data: { attempts: updatedAttempts },
+    });
+
+    const isMatch = await bcrypt.compare(data.code.trim(), challenge.codeHash);
+    if (!isMatch) {
+      const remaining = challenge.maxAttempts - updatedAttempts;
+      if (remaining <= 0) {
+        throw new BadRequestError('Invalid verification code. Maximum attempts reached. Please request a new code.');
+      }
+      throw new BadRequestError(`Invalid verification code. ${remaining} attempt(s) remaining.`);
+    }
+
+    const [, updatedUser] = await prisma.$transaction([
+      prisma.verificationChallenge.update({
+        where: { id: challenge.id },
+        data: { isUsed: true },
+      }),
+      prisma.user.update({
+        where: { id: userId },
+        data: {
+          emailVerified: true,
+          emailVerifiedAt: new Date(),
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          role: true,
+          phone: true,
+          avatarUrl: true,
+          emailVerified: true,
+          emailVerifiedAt: true,
+          isActive: true,
+          createdAt: true,
+        },
+      }),
+    ]);
+
+    devCodeMemory.delete(challenge.id);
+
+    await notificationService.sendSecurityNotification({
+      to: updatedUser.email,
+      recipientName: updatedUser.name,
+      subject: 'Welcome to RedPulse — Email Verified',
+      heading: 'Your Email Address Is Verified',
+      summary:
+        'Thank you for verifying your email address on RedPulse. Your account security and donor notifications are now active.',
+    });
+
+    const token = jwt.sign(
+      { userId: updatedUser.id, email: updatedUser.email, role: updatedUser.role },
+      env.JWT_SECRET,
+      { expiresIn: env.JWT_EXPIRES_IN as any }
+    );
+
+    return {
+      user: updatedUser,
+      token,
+      message: 'Your email address has been verified successfully.',
+    };
+  }
+
+  /**
+   * Resend verification code with 60s cooldown, sliding window rate limit, and previous code invalidation.
+   */
+  async resendVerificationCode(
+    input: {
+      purpose: 'ADMIN_LOGIN' | 'EMAIL_VERIFICATION' | 'PASSWORD_RESET' | 'EMAIL_CHANGE';
+      challengeId?: string;
+      email?: string;
+    },
+    currentUserId?: string
+  ) {
+    const isDbConnected = await checkDatabaseConnection();
+    if (!isDbConnected) {
+      throw new ServiceUnavailableError('Database service unavailable.');
+    }
+
+    const purpose = VerificationPurpose[input.purpose];
+    if (
+      (purpose === VerificationPurpose.EMAIL_VERIFICATION || purpose === VerificationPurpose.EMAIL_CHANGE) &&
+      !currentUserId
+    ) {
+      throw new UnauthorizedError('Authentication is required to resend this verification code.');
+    }
+
+    let user: any = null;
+    let targetEmail: string | null = null;
+
+    if (input.challengeId) {
+      const existingChallenge = await prisma.verificationChallenge.findUnique({
+        where: { id: input.challengeId },
+        include: { user: true },
+      });
+      if (!existingChallenge || existingChallenge.purpose !== purpose) {
+        throw new BadRequestError('Invalid verification challenge reference.');
+      }
+      if (
+        (purpose === VerificationPurpose.EMAIL_VERIFICATION || purpose === VerificationPurpose.EMAIL_CHANGE) &&
+        existingChallenge.userId !== currentUserId
+      ) {
+        throw new ForbiddenError('You are not authorized to resend a code for another member.');
+      }
+      user = existingChallenge.user;
+      targetEmail = existingChallenge.targetEmail || existingChallenge.user.email;
+    } else if (purpose === VerificationPurpose.EMAIL_VERIFICATION && currentUserId) {
+      user = await prisma.user.findUnique({ where: { id: currentUserId } });
+      if (!user) throw new NotFoundError('User account not found.');
+      targetEmail = user.email;
+    } else if (purpose === VerificationPurpose.EMAIL_CHANGE && currentUserId) {
+      user = await prisma.user.findUnique({ where: { id: currentUserId } });
+      if (!user) throw new NotFoundError('User account not found.');
+      const latestChange = await prisma.verificationChallenge.findFirst({
+        where: { userId: currentUserId, purpose: VerificationPurpose.EMAIL_CHANGE },
+        orderBy: { createdAt: 'desc' },
+      });
+      targetEmail = input.email?.trim().toLowerCase() || latestChange?.targetEmail || null;
+      if (!targetEmail) {
+        throw new BadRequestError('Please enter your new email address first.');
+      }
+    } else if (input.email) {
+      const normalizedEmail = input.email.trim().toLowerCase();
+      user = await prisma.user.findUnique({ where: { email: normalizedEmail } });
+      if (!user) {
+        const providerStatus = notificationService.getProviderStatus();
+        return {
+          success: true,
+          cooldownSeconds: 60,
+          delivered: false,
+          acceptedByProvider: false,
+          provider: providerStatus.provider,
+          providerConfigured: providerStatus.configured,
+          message: 'If an account exists with this email, a verification code has been dispatched.',
+        };
+      }
+      targetEmail = user.email;
+    } else {
+      throw new BadRequestError('A challengeId or email address is required to resend the code.');
+    }
+
+    if (!user.isActive) {
+      throw new ForbiddenError('This account is deactivated.');
+    }
+
+    if (purpose === VerificationPurpose.ADMIN_LOGIN && !ORGANIZATION_ROLES.includes(user.role)) {
+      throw new ForbiddenError('Administrative role verification required.');
+    }
+
+    if (purpose === VerificationPurpose.EMAIL_CHANGE) {
+      if (ORGANIZATION_ROLES.includes(user.role)) {
+        throw new ForbiddenError('Administrator and organization staff account emails cannot be changed via this endpoint.');
+      }
+      const normalizedNew = (targetEmail || '').trim().toLowerCase();
+      const [conflictUser, conflictAdmin] = await Promise.all([
+        prisma.user.findUnique({ where: { email: normalizedNew }, select: { id: true } }),
+        prisma.adminUser.findUnique({ where: { email: normalizedNew }, select: { id: true } }),
+      ]);
+      if ((conflictUser && conflictUser.id !== user.id) || conflictAdmin) {
+        throw new ConflictError('This email address is already registered to another account.');
+      }
+    }
+
+    if (purpose === VerificationPurpose.EMAIL_VERIFICATION && user.emailVerified) {
+      throw new BadRequestError('Your email address is already verified.');
+    }
+
+    // Enforce 60-second resend cooldown & sliding 15-minute window limit
+    const now = Date.now();
+    const [latestChallenge, recentCount] = await Promise.all([
+      prisma.verificationChallenge.findFirst({
+        where: { userId: user.id, purpose },
+        orderBy: { createdAt: 'desc' },
+      }),
+      prisma.verificationChallenge.count({
+        where: {
+          userId: user.id,
+          purpose,
+          createdAt: { gte: new Date(now - RESEND_WINDOW_MS) },
+        },
+      }),
+    ]);
+
+    if (latestChallenge) {
+      const elapsedMs = now - latestChallenge.createdAt.getTime();
+      if (elapsedMs < RESEND_COOLDOWN_MS) {
+        const retryAfterSeconds = Math.ceil((RESEND_COOLDOWN_MS - elapsedMs) / 1000);
+        throw new AppError(
+          `Please wait ${retryAfterSeconds} seconds before requesting another verification code.`,
+          429,
+          { retryAfterSeconds }
+        );
+      }
+    }
+
+    if (recentCount >= MAX_RESENDS_PER_WINDOW) {
+      throw new AppError(
+        'Too many verification code requests. Please wait 15 minutes before requesting another code.',
+        429,
+        { retryAfterSeconds: 900 }
+      );
+    }
+
+    // Invalidate all previous unused codes for this user + purpose
+    await prisma.verificationChallenge.updateMany({
+      where: {
+        userId: user.id,
+        purpose,
+        isUsed: false,
+      },
+      data: { isUsed: true },
+    });
+
+    const resolvedTarget = (targetEmail || user.email).trim().toLowerCase();
+    const rawCode = crypto.randomInt(100000, 1000000).toString();
+    const codeHash = await bcrypt.hash(rawCode, 10);
+    const ttlMs = purpose === VerificationPurpose.ADMIN_LOGIN ? 10 * 60 * 1000 : 15 * 60 * 1000;
+    const expiresAt = new Date(now + ttlMs);
+
+    const newChallenge = await prisma.verificationChallenge.create({
+      data: {
+        userId: user.id,
+        codeHash,
+        targetEmail: resolvedTarget,
+        purpose,
+        expiresAt,
+        attempts: 0,
+        maxAttempts: 5,
+        isUsed: false,
+      },
+    });
+
+    if (env.NODE_ENV !== 'production') {
+      devCodeMemory.set(newChallenge.id, rawCode);
+      if (purpose === VerificationPurpose.PASSWORD_RESET) {
+        devCodeMemory.set(`reset_${newChallenge.id}`, rawCode);
+      }
+    }
+
+    const dispatchResult = await notificationService.sendVerificationCode(
+      resolvedTarget,
+      rawCode,
+      input.purpose,
+      user.name
+    );
+
+    const maskedEmail = notificationService.maskEmail(resolvedTarget);
+    const providerStatus = notificationService.getProviderStatus();
+
+    return {
+      success: true,
+      challengeId: newChallenge.id,
+      maskedEmail,
+      expiresInSeconds: Math.floor(ttlMs / 1000),
+      cooldownSeconds: 60,
+      delivered: dispatchResult.delivered,
+      acceptedByProvider: dispatchResult.acceptedByProvider,
+      provider: dispatchResult.provider,
+      providerConfigured: providerStatus.configured,
+      message: dispatchResult.delivered
+        ? `A new verification code was sent to ${maskedEmail}. Previous codes have been invalidated.`
+        : dispatchResult.message,
     };
   }
 
@@ -437,7 +873,8 @@ export class VerificationService {
     const dispatchResult = await notificationService.sendVerificationCode(
       normalizedNewEmail,
       rawCode,
-      'EMAIL_CHANGE'
+      'EMAIL_CHANGE',
+      user.name
     );
     const maskedEmail = notificationService.maskEmail(normalizedNewEmail);
     const providerStatus = notificationService.getProviderStatus();
@@ -447,7 +884,9 @@ export class VerificationService {
       challengeId: challenge.id,
       maskedEmail,
       expiresInSeconds: 900,
+      cooldownSeconds: 60,
       delivered: dispatchResult.delivered,
+      acceptedByProvider: dispatchResult.acceptedByProvider,
       provider: dispatchResult.provider,
       providerConfigured: providerStatus.configured,
       message: dispatchResult.message,
@@ -533,7 +972,11 @@ export class VerificationService {
       }),
       prisma.user.update({
         where: { id: userId },
-        data: { email: targetEmail },
+        data: {
+          email: targetEmail,
+          emailVerified: true,
+          emailVerifiedAt: new Date(),
+        },
         select: {
           id: true,
           name: true,
@@ -541,6 +984,8 @@ export class VerificationService {
           role: true,
           phone: true,
           avatarUrl: true,
+          emailVerified: true,
+          emailVerifiedAt: true,
           isActive: true,
           createdAt: true,
         },
@@ -560,6 +1005,14 @@ export class VerificationService {
     const updatedUser = txResults[1];
 
     devCodeMemory.delete(challenge.id);
+
+    await notificationService.sendSecurityNotification({
+      to: updatedUser.email,
+      recipientName: updatedUser.name,
+      subject: 'Your RedPulse Email Address Was Updated',
+      heading: 'Primary Email Address Changed',
+      summary: `Your RedPulse account email has been successfully changed to ${updatedUser.email}. If you did not authorize this update, contact an administrator immediately.`,
+    });
 
     const token = jwt.sign(
       { userId: updatedUser.id, email: updatedUser.email, role: updatedUser.role },

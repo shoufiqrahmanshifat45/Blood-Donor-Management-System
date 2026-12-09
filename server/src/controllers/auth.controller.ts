@@ -202,6 +202,43 @@ export class AuthController {
   }
 
   /**
+   * Complete member email verification challenge
+   */
+  async verifyEmail(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { verificationService } = await import('../services/verification.service.js');
+      const result = await verificationService.verifyMemberEmail(req.user!.id, req.body);
+
+      res.cookie(AUTH_COOKIE_NAME, result.token, getAuthCookieOptions());
+
+      res.status(200).json({
+        success: true,
+        data: result,
+        message: result.message,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Resend verification code across registration, organization login, password reset, and email change
+   */
+  async resendCode(req: Request, res: Response, next: NextFunction) {
+    try {
+      const { verificationService } = await import('../services/verification.service.js');
+      const result = await verificationService.resendVerificationCode(req.body, req.user?.id);
+      res.status(200).json({
+        success: true,
+        data: result,
+        message: result.message,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * Local development test helper for integration scripts (disabled in production)
    */
   async getDevCode(req: Request, res: Response, next: NextFunction) {

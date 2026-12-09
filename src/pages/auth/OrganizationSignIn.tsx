@@ -36,12 +36,15 @@ export const OrganizationSignIn: React.FC = () => {
       });
 
       info(
-        'Verification Initiated',
+        res.delivered ? 'Verification Code Sent' : 'Verification Initiated',
         res.message || 'Verification challenge generated. Please enter your 6-digit code.'
       );
 
-      // Redirect to Step 2 Verification with state
-      navigate(`/organization/verify?challengeId=${encodeURIComponent(res.challengeId)}&email=${encodeURIComponent(res.maskedEmail)}`);
+      // Redirect to Step 2 Verification with delivery metadata
+      navigate(
+        `/organization/verify?challengeId=${encodeURIComponent(res.challengeId)}&email=${encodeURIComponent(res.maskedEmail)}&delivered=${res.delivered ? 'true' : 'false'}&provider=${encodeURIComponent(res.provider || '')}&configured=${res.providerConfigured ? 'true' : 'false'}`,
+        { state: { message: res.message } }
+      );
     } catch (err: any) {
       const msg = err.message || 'Organization authentication failed.';
       setErrorMessage(msg);

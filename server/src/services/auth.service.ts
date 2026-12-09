@@ -12,6 +12,8 @@ import {
   UnauthorizedError,
 } from '../utils/errors.js';
 import { locationsService, AddressInput } from './locations.service.js';
+import { verificationService } from './verification.service.js';
+import { notificationService } from './notification.service.js';
 import {
   toPrismaBloodGroup,
   toPrismaGender,
@@ -64,6 +66,7 @@ export class AuthService {
         phone: data.phone?.trim() || null,
         role: Role.DONOR, // Public registrations are strictly assigned Role.DONOR. Admin/staff accounts must be provisioned internally.
         isActive: true,
+        emailVerified: false,
       },
       select: {
         id: true,
@@ -72,14 +75,21 @@ export class AuthService {
         role: true,
         phone: true,
         avatarUrl: true,
+        emailVerified: true,
+        emailVerifiedAt: true,
         isActive: true,
         createdAt: true,
       },
     });
 
     const token = this.generateToken(user.id, user.email, user.role);
+    const verification = await verificationService.issueMemberEmailVerification(
+      user.id,
+      user.email,
+      user.name
+    );
 
-    return { user, token };
+    return { user, token, verification };
   }
 
   /**
@@ -131,6 +141,8 @@ export class AuthService {
         role: user.role,
         phone: user.phone,
         avatarUrl: user.avatarUrl,
+        emailVerified: user.emailVerified,
+        emailVerifiedAt: user.emailVerifiedAt,
         isActive: user.isActive,
         createdAt: user.createdAt,
       },
@@ -184,6 +196,8 @@ export class AuthService {
         permanentPostalCode: true,
         permanentAddressDetails: true,
         isActive: true,
+        emailVerified: true,
+        emailVerifiedAt: true,
         lastLoginAt: true,
         createdAt: true,
         donorProfile: {
@@ -257,6 +271,8 @@ export class AuthService {
         details: user.permanentAddressDetails,
       },
       isActive: user.isActive,
+      emailVerified: user.emailVerified,
+      emailVerifiedAt: user.emailVerifiedAt,
       lastLoginAt: user.lastLoginAt,
       createdAt: user.createdAt,
       donorProfile: user.donorProfile
@@ -719,6 +735,15 @@ export class AuthService {
     await prisma.user.update({
       where: { id: userId },
       data: { password: newHash },
+    });
+
+    await notificationService.sendSecurityNotification({
+      to: user.email,
+      recipientName: user.name,
+      subject: 'Your RedPulse Password Was Changed',
+      heading: 'Password Changed Confirmation',
+      summary:
+        'Your RedPulse account password was updated from your security settings. If you did not make this change, contact an administrator immediately.',
     });
 
     return { message: 'Password changed successfully.' };

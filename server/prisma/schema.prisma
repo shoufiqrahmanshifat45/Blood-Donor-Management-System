@@ -107,6 +107,7 @@ enum VerificationPurpose {
   ADMIN_LOGIN
   PASSWORD_RESET
   EMAIL_CHANGE
+  EMAIL_VERIFICATION
 }
 
 // ==========================================
@@ -195,6 +196,8 @@ model User {
   dateOfBirth             DateTime?
   gender                  Gender?
   isActive                Boolean                 @default(true)
+  emailVerified           Boolean                 @default(true)
+  emailVerifiedAt         DateTime?
   lastLoginAt             DateTime?
   // Present Address
   presentDivisionId       Int?

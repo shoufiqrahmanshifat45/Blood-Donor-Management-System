@@ -24,6 +24,7 @@ export const AuthPage: React.FC<{ initialMode?: 'login' | 'signup' }> = ({ initi
   const { success, error } = useNotification();
   const navigate = useNavigate();
   const location = useLocation();
+  const skipAutoRedirectRef = React.useRef(false);
 
   React.useEffect(() => {
     setMode(initialMode);
@@ -32,7 +33,7 @@ export const AuthPage: React.FC<{ initialMode?: 'login' | 'signup' }> = ({ initi
 
   // If already authenticated, redirect
   React.useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && !skipAutoRedirectRef.current) {
       if (isStaffOrAdmin) {
         navigate('/management', { replace: true });
       } else {
@@ -80,14 +81,29 @@ export const AuthPage: React.FC<{ initialMode?: 'login' | 'signup' }> = ({ initi
           setIsSubmitting(false);
           return;
         }
-        await register({
+        skipAutoRedirectRef.current = true;
+        const regResult = await register({
           name: name.trim(),
           email: email.trim(),
           password,
           phone: phone.trim() || undefined,
         });
-        success('Account Created!', 'Welcome to the RedPulse General Member Portal.');
-        navigate('/member/dashboard', { replace: true });
+        const verification = regResult?.verification;
+        if (verification?.challengeId) {
+          success(
+            'Account Created!',
+            verification.delivered
+              ? `Verification code sent to ${verification.maskedEmail}.`
+              : verification.message || 'Please verify your email address.'
+          );
+          navigate(
+            `/verify-email?challengeId=${encodeURIComponent(verification.challengeId)}&email=${encodeURIComponent(verification.maskedEmail || '')}&delivered=${verification.delivered ? 'true' : 'false'}&provider=${encodeURIComponent(verification.provider || '')}`,
+            { replace: true }
+          );
+        } else {
+          success('Account Created!', 'Welcome to the RedPulse General Member Portal.');
+          navigate('/member/dashboard', { replace: true });
+        }
       }
     } catch (err: any) {
       const msg = err.message || 'Authentication failed. Please verify your credentials.';

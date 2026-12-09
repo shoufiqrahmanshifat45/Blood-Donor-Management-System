@@ -1,21 +1,30 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { KeyRound, Mail, Lock, ArrowRight, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { KeyRound, Mail, AlertCircle, CheckCircle2, Info, RefreshCw } from 'lucide-react';
 import { api } from '../../services/api';
 import { useNotification } from '../../context/NotificationContext';
 
 export const ForgotPasswordPage: React.FC = () => {
-  const { success, error } = useNotification();
+  const { success, error, info } = useNotification();
   const navigate = useNavigate();
 
   const [step, setStep] = useState<'request' | 'reset'>('request');
   const [email, setEmail] = useState('');
   const [challengeId, setChallengeId] = useState('');
+  const [deliveryStatus, setDeliveryStatus] = useState<{ delivered?: boolean; provider?: string; message?: string } | null>(null);
   const [code, setCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResending, setIsResending] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => setResendCooldown((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   const handleRequestCode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -31,12 +40,56 @@ export const ForgotPasswordPage: React.FC = () => {
       if (res.challengeId) {
         setChallengeId(res.challengeId);
       }
-      success('Reset Code Dispatched', res.message);
+      setDeliveryStatus({
+        delivered: res.delivered,
+        provider: res.provider,
+        message: res.message,
+      });
+      setResendCooldown(res.cooldownSeconds || 60);
+      if (res.delivered) {
+        success('Reset Code Sent', res.message);
+      } else {
+        info('Recovery Request Received', res.message);
+      }
       setStep('reset');
     } catch (err: any) {
       setErrorMessage(err.message || 'Unable to process reset request.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    setErrorMessage(null);
+    setIsResending(true);
+    try {
+      const res = await api.resendVerificationCode({
+        purpose: 'PASSWORD_RESET',
+        challengeId: challengeId || undefined,
+        email: email.trim(),
+      });
+      if (res.challengeId) setChallengeId(res.challengeId);
+      setDeliveryStatus({
+        delivered: res.delivered,
+        provider: res.provider,
+        message: res.message,
+      });
+      setResendCooldown(res.cooldownSeconds || 60);
+      if (res.delivered) {
+        success('New Reset Code Sent', res.message);
+      } else {
+        info('Recovery Notice', res.message);
+      }
+    } catch (err: any) {
+      const retryAfter = err?.details?.retryAfterSeconds;
+      if (typeof retryAfter === 'number' && retryAfter > 0) {
+        setResendCooldown(retryAfter);
+      }
+      const msg = err.message || 'Unable to resend recovery code.';
+      setErrorMessage(msg);
+      error('Resend Blocked', msg);
+    } finally {
+      setIsResending(false);
     }
   };
 
@@ -60,7 +113,8 @@ export const ForgotPasswordPage: React.FC = () => {
     setIsSubmitting(true);
     try {
       const res = await api.resetPassword({
-        challengeId,
+        challengeId: challengeId || undefined,
+        email: email.trim() || undefined,
         code: code.trim(),
         newPassword,
       });
@@ -127,6 +181,23 @@ export const ForgotPasswordPage: React.FC = () => {
             </form>
           ) : (
             <form onSubmit={handleResetPassword} className="space-y-4">
+              {deliveryStatus && (
+                <div
+                  className={`p-3 rounded-xl border text-[11px] flex items-start gap-2 ${
+                    deliveryStatus.delivered
+                      ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                      : 'bg-slate-50 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {deliveryStatus.delivered ? (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <Info className="w-4 h-4 shrink-0 mt-0.5 text-slate-500" />
+                  )}
+                  <span>{deliveryStatus.message}</span>
+                </div>
+              )}
+
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1.5">
                   6-Digit Recovery Code
@@ -137,7 +208,7 @@ export const ForgotPasswordPage: React.FC = () => {
                   placeholder="123456"
                   maxLength={8}
                   value={code}
-                  onChange={(e) => setCode(e.target.value)}
+                  onChange={(e) => setCode(e.target.value.replace(/[^0-9]/g, ''))}
                   className="w-full text-center tracking-widest font-mono font-bold px-3.5 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-800 dark:text-slate-100"
                 />
               </div>
@@ -176,6 +247,20 @@ export const ForgotPasswordPage: React.FC = () => {
                 className="w-full py-3.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 text-white font-bold text-sm shadow-lg shadow-red-500/25 transition-all"
               >
                 {isSubmitting ? 'Updating Password...' : 'Save New Password & Sign In'}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleResendCode}
+                disabled={isResending || resendCooldown > 0}
+                className="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isResending ? 'animate-spin' : ''}`} />
+                {isResending
+                  ? 'Sending Code...'
+                  : resendCooldown > 0
+                    ? `Resend Code (${resendCooldown}s)`
+                    : 'Resend Recovery Code'}
               </button>
             </form>
           )}

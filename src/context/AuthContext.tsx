@@ -7,6 +7,8 @@ export interface UserProfile {
   name: string;
   email: string;
   role: string;
+  emailVerified?: boolean;
+  emailVerifiedAt?: string | null;
   phone?: string | null;
   avatarUrl?: string | null;
   dateOfBirth?: string | null;
@@ -48,7 +50,7 @@ interface AuthContextType {
   isStaffOrAdmin: boolean;
   isMember: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (data: { name: string; email: string; password: string; phone?: string; role?: string }) => Promise<void>;
+  register: (data: { name: string; email: string; password: string; phone?: string; role?: string }) => Promise<any>;
   verifyOrganization: (challengeId: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -119,6 +121,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(res.user);
       await fetchCurrentUser();
     }
+    return res;
   };
 
   const verifyOrganization = async (challengeId: string, code: string) => {

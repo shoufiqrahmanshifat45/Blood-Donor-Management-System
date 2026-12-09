@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { checkDatabaseConnection } from '../db/prisma.js';
 import { env } from '../config/env.js';
+import { notificationService } from '../services/notification.service.js';
 
 const router = Router();
 
@@ -30,6 +31,7 @@ router.get('/live', (req: Request, res: Response) => {
 router.get('/', async (req: Request, res: Response) => {
   const force = req.query.force === 'true';
   const dbConnected = await checkDatabaseConnection(force);
+  const emailProvider = notificationService.getProviderStatus();
   const statusCode = dbConnected ? 200 : 503;
 
   res.status(statusCode).json({
@@ -39,12 +41,14 @@ router.get('/', async (req: Request, res: Response) => {
       service: 'Blood Donor Management System Backend',
       environment: env.NODE_ENV,
       database: dbConnected ? 'connected' : 'disconnected',
+      emailProvider,
       timestamp: new Date().toISOString(),
       uptime: process.uptime(),
     },
     // Backwards compatibility top-level fields
     status: dbConnected ? 'ok' : 'degraded',
     database: dbConnected ? 'connected' : 'disconnected',
+    emailProvider,
     timestamp: new Date().toISOString(),
     uptime: process.uptime(),
   });

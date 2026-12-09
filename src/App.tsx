@@ -22,6 +22,7 @@ import { AuthPage } from './pages/auth/AuthPage';
 import { OrganizationSignIn } from './pages/auth/OrganizationSignIn';
 import { OrganizationVerify } from './pages/auth/OrganizationVerify';
 import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
+import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
 
 // General Member Portal Pages
 import { MemberOverview } from './pages/member/MemberOverview';
@@ -52,6 +53,7 @@ export const App: React.FC = () => {
                 {/* Authentication Routes */}
                 <Route path="/login" element={<AuthPage initialMode="login" />} />
                 <Route path="/signup" element={<AuthPage initialMode="signup" />} />
+                <Route path="/verify-email" element={<VerifyEmailPage />} />
                 <Route path="/forgot-password" element={<ForgotPasswordPage />} />
                 <Route path="/organization/sign-in" element={<OrganizationSignIn />} />
                 <Route path="/organization/verify" element={<OrganizationVerify />} />

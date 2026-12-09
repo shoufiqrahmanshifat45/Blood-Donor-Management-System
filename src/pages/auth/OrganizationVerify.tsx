@@ -1,32 +1,47 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, useLocation, Link } from 'react-router-dom';
 import {
   KeyRound,
   ShieldCheck,
   AlertCircle,
   Clock,
-  ArrowRight,
   Info,
   CheckCircle2,
+  RefreshCw,
   Sparkles,
 } from 'lucide-react';
+import { api } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 
 export const OrganizationVerify: React.FC = () => {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const { verifyOrganization } = useAuth();
-  const { success, error } = useNotification();
+  const { success, error, info } = useNotification();
 
-  const challengeId = searchParams.get('challengeId') || '';
-  const maskedEmail = searchParams.get('email') || 'your organizational email';
+  const initialChallengeId = searchParams.get('challengeId') || '';
+  const initialMaskedEmail = searchParams.get('email') || 'your organizational email';
+  const initialDelivered = searchParams.get('delivered') !== 'false';
+  const initialConfigured = searchParams.get('configured') !== 'false';
+  const initialProvider = searchParams.get('provider') || '';
+  const initialMessage = (location.state as { message?: string } | null)?.message || null;
+
+  const [challengeId, setChallengeId] = useState(initialChallengeId);
+  const [maskedEmail, setMaskedEmail] = useState(initialMaskedEmail);
+  const [delivered, setDelivered] = useState(initialDelivered);
+  const [providerConfigured, setProviderConfigured] = useState(initialConfigured);
+  const [providerName, setProviderName] = useState(initialProvider);
+  const [providerMessage, setProviderMessage] = useState<string | null>(initialMessage);
 
   const [code, setCode] = useState('');
   const [devCode, setDevCode] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isResending, setIsResending] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [secondsRemaining, setSecondsRemaining] = useState(600); // 10 minutes
+  const [resendCooldown, setResendCooldown] = useState(60);
 
   // In development mode, auto-fetch code from dev challenge reader
   useEffect(() => {
@@ -51,6 +66,63 @@ export const OrganizationVerify: React.FC = () => {
     }, 1000);
     return () => clearInterval(interval);
   }, [secondsRemaining]);
+
+  // Resend cooldown timer
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const interval = setInterval(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [resendCooldown]);
+
+  const handleResendCode = async () => {
+    if (!challengeId) {
+      setErrorMessage('Missing verification challenge session. Please return to step 1.');
+      return;
+    }
+    setErrorMessage(null);
+    setIsResending(true);
+    try {
+      const res = await api.resendVerificationCode({
+        purpose: 'ADMIN_LOGIN',
+        challengeId,
+      });
+      if (res.challengeId) {
+        setChallengeId(res.challengeId);
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.set('challengeId', res.challengeId);
+        nextParams.set('delivered', res.delivered ? 'true' : 'false');
+        nextParams.set('configured', res.providerConfigured ? 'true' : 'false');
+        if (res.provider) nextParams.set('provider', res.provider);
+        setSearchParams(nextParams, { replace: true });
+      }
+      if (res.maskedEmail) setMaskedEmail(res.maskedEmail);
+      setDelivered(Boolean(res.delivered));
+      setProviderConfigured(Boolean(res.providerConfigured));
+      setProviderName(res.provider || '');
+      setProviderMessage(res.message);
+      setSecondsRemaining(res.expiresInSeconds || 600);
+      setResendCooldown(res.cooldownSeconds || 60);
+      setCode('');
+
+      if (res.delivered) {
+        success('New Verification Code Sent', res.message);
+      } else {
+        info('Delivery Status', res.message);
+      }
+    } catch (err: any) {
+      const retryAfter = err?.details?.retryAfterSeconds;
+      if (typeof retryAfter === 'number' && retryAfter > 0) {
+        setResendCooldown(retryAfter);
+      }
+      const msg = err.message || 'Unable to resend verification code.';
+      setErrorMessage(msg);
+      error('Resend Blocked', msg);
+    } finally {
+      setIsResending(false);
+    }
+  };
 
   const minutes = Math.floor(secondsRemaining / 60);
   const seconds = secondsRemaining % 60;
@@ -172,16 +244,50 @@ export const OrganizationVerify: React.FC = () => {
               <ShieldCheck className="w-4 h-4" />
               {isSubmitting ? 'Validating Challenge...' : 'Verify & Enter Management'}
             </button>
+
+            <button
+              type="button"
+              onClick={handleResendCode}
+              disabled={isResending || resendCooldown > 0 || !challengeId}
+              className="w-full py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-bold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isResending ? 'animate-spin' : ''}`} />
+              {isResending
+                ? 'Sending New Code...'
+                : resendCooldown > 0
+                  ? `Resend Code (${resendCooldown}s)`
+                  : 'Resend Verification Code'}
+            </button>
           </form>
 
-          {/* Provider Status / Development Environment Note */}
+          {/* Provider Delivery Status */}
           <div className="pt-4 border-t border-slate-100 dark:border-slate-800">
-            <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 text-xs text-slate-600 dark:text-slate-400 space-y-1">
-              <div className="flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200">
-                <Info className="w-3.5 h-3.5 text-blue-500" /> Messaging Provider Status
+            <div
+              className={`p-3 rounded-xl border text-xs space-y-1 ${
+                delivered
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 font-semibold">
+                {delivered ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Info className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                )}
+                <span>
+                  {delivered
+                    ? `Email Sent via ${providerName || 'SMTP'}`
+                    : providerConfigured
+                      ? `Email Delivery Issue (${providerName || 'SMTP'})`
+                      : 'Email Delivery Not Configured'}
+                </span>
               </div>
               <p className="text-[11px] leading-relaxed">
-                External email delivery is unconfigured in this environment. To enable live delivery, configure <code className="text-amber-600 dark:text-amber-400">SMTP_HOST</code>, <code className="text-amber-600 dark:text-amber-400">SMTP_USER</code>, and <code className="text-amber-600 dark:text-amber-400">SMTP_PASS</code> in <code className="text-slate-500">server/.env</code>.
+                {providerMessage ||
+                  (delivered
+                    ? `Verification code accepted by ${providerName || 'SMTP provider'} for ${maskedEmail}. Check your inbox and spam folder.`
+                    : 'SMTP credentials are not configured on the backend server. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM in server environment variables.')}
               </p>
             </div>
           </div>

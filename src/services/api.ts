@@ -702,8 +702,23 @@ export const api = {
   /**
    * Register a new user account with secure password hashing and HttpOnly session cookie
    */
-  async register(data: { name: string; email: string; password: string; phone?: string; role?: string }): Promise<{ user: any; token: string }> {
-    const result = await request<{ user: any; token: string }>('/auth/register', {
+  async register(data: { name: string; email: string; password: string; phone?: string; role?: string }): Promise<{
+    user: any;
+    token: string;
+    verification?: {
+      success: boolean;
+      challengeId: string;
+      maskedEmail: string;
+      expiresInSeconds: number;
+      cooldownSeconds?: number;
+      delivered: boolean;
+      acceptedByProvider?: boolean;
+      provider: string;
+      providerConfigured: boolean;
+      message: string;
+    };
+  }> {
+    const result = await request<{ user: any; token: string; verification?: any }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -873,6 +888,9 @@ export const api = {
     challengeId: string;
     maskedEmail: string;
     expiresInSeconds: number;
+    cooldownSeconds?: number;
+    delivered: boolean;
+    acceptedByProvider?: boolean;
     provider: string;
     providerConfigured: boolean;
     message: string;
@@ -901,9 +919,63 @@ export const api = {
   },
 
   /**
+   * Verify newly registered member email using single-use 6-digit code
+   */
+  async verifyMemberEmail(data: { challengeId?: string; code: string }): Promise<{
+    user: any;
+    token: string;
+    message: string;
+  }> {
+    const result = await request<{ user: any; token: string; message: string }>('/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    if (result && result.token && typeof window !== 'undefined') {
+      localStorage.setItem('bdms_token', result.token);
+    }
+    return result;
+  },
+
+  /**
+   * Resend verification code across registration, organization login, password reset, and email change
+   */
+  async resendVerificationCode(data: {
+    purpose: 'ADMIN_LOGIN' | 'EMAIL_VERIFICATION' | 'PASSWORD_RESET' | 'EMAIL_CHANGE';
+    challengeId?: string;
+    email?: string;
+  }): Promise<{
+    success: boolean;
+    challengeId?: string;
+    maskedEmail?: string;
+    expiresInSeconds?: number;
+    cooldownSeconds?: number;
+    delivered: boolean;
+    acceptedByProvider?: boolean;
+    provider: string;
+    providerConfigured: boolean;
+    message: string;
+  }> {
+    return await request<any>('/auth/resend-code', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+  },
+
+  /**
    * Initiate password recovery
    */
-  async forgotPassword(email: string): Promise<{ success: boolean; challengeId?: string; message: string }> {
+  async forgotPassword(email: string): Promise<{
+    success: boolean;
+    challengeId?: string;
+    maskedEmail?: string;
+    expiresInSeconds?: number;
+    cooldownSeconds?: number;
+    delivered?: boolean;
+    acceptedByProvider?: boolean;
+    provider?: string;
+    providerConfigured?: boolean;
+    message: string;
+  }> {
     return await request<any>('/auth/forgot-password', {
       method: 'POST',
       body: JSON.stringify({ email }),
@@ -913,7 +985,12 @@ export const api = {
   /**
    * Complete password recovery with verified code
    */
-  async resetPassword(data: { challengeId: string; code: string; newPassword: string }): Promise<{
+  async resetPassword(data: {
+    challengeId?: string;
+    email?: string;
+    code: string;
+    newPassword: string;
+  }): Promise<{
     success: boolean;
     message: string;
   }> {
