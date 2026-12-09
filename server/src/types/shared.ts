@@ -16,6 +16,34 @@ import {
 } from '@prisma/client';
 
 export type BloodGroup = 'A+' | 'A-' | 'B+' | 'B-' | 'AB+' | 'AB-' | 'O+' | 'O-';
+
+/**
+ * Exact ABO/Rh red-cell compatibility lookup matching frontend BLOOD_COMPATIBILITY
+ * Key = patient/recipient blood group; Value = compatible donor blood groups.
+ */
+export const BLOOD_COMPATIBILITY_CAN_RECEIVE_FROM: Record<BloodGroup, BloodGroup[]> = {
+  'O-': ['O-'],
+  'O+': ['O+', 'O-'],
+  'A-': ['A-', 'O-'],
+  'A+': ['A+', 'A-', 'O+', 'O-'],
+  'B-': ['B-', 'O-'],
+  'B+': ['B+', 'B-', 'O+', 'O-'],
+  'AB-': ['AB-', 'A-', 'B-', 'O-'],
+  'AB+': ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'],
+};
+
+export type NotificationAudience = 'ADMIN' | 'MEMBER' | 'ALL_MEMBERS';
+export type NotificationCategory =
+  | 'DONOR_REGISTRATION'
+  | 'BLOOD_REQUEST'
+  | 'EMERGENCY_ALERT'
+  | 'REQUEST_UPDATE'
+  | 'DONOR_OPPORTUNITY'
+  | 'DONOR_AVAILABILITY'
+  | 'APPOINTMENT_UPDATE'
+  | 'DONATION_UPDATE'
+  | 'ADMIN_MESSAGE'
+  | 'SYSTEM_ANNOUNCEMENT';
 export type Gender = 'Male' | 'Female' | 'Other';
 export type BloodStockStatus = 'Good' | 'Low' | 'Critical';
 export type RequestUrgency = 'Urgent' | 'Pending' | 'Fulfilled' | 'Cancelled';

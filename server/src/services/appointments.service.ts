@@ -14,8 +14,9 @@ import {
   ServiceUnavailableError,
 } from '../utils/errors.js';
 
-import { AppointmentStatus, DonorStatus, Role } from '@prisma/client';
+import { AppointmentStatus, DonorStatus, NotificationCategory, NotificationType, Role } from '@prisma/client';
 import { AuthenticatedUser } from '../types/express.js';
+import { notificationsService } from './notifications.service.js';
 
 const ADMIN_STAFF_ROLES: Role[] = [
   Role.ADMIN,
@@ -313,6 +314,38 @@ export class AppointmentsService {
       },
     });
 
+    const dateLabel = record.appointmentDate.toISOString().split('T')[0];
+    // Operational Admin alert for new appointment booking
+    await notificationsService.notifyAdminsOperational({
+      title: `New Donation Appointment Scheduled`,
+      message: `${record.donorName} (${fromPrismaBloodGroup(record.bloodGroup)}) booked for ${dateLabel} at ${record.appointmentTime} (${record.location}).`,
+      category: NotificationCategory.APPOINTMENT_UPDATE,
+      type: NotificationType.APPOINTMENT,
+      donorId: record.donorId,
+      bloodRequestId: record.bloodRequestId,
+      appointmentId: record.id,
+      relatedEntityType: 'Appointment',
+      relatedEntityId: record.id,
+      eventKey: `appt-created:${record.id}`,
+    });
+
+    // Member appointment notification if linked donor has a user account
+    if (matchingDonor?.userId) {
+      await notificationsService.notifyMemberUser({
+        userId: matchingDonor.userId,
+        title: `Donation Appointment Scheduled`,
+        message: `Your blood donation appointment at ${record.location} is scheduled for ${dateLabel} (${record.appointmentTime}).`,
+        category: NotificationCategory.APPOINTMENT_UPDATE,
+        type: NotificationType.APPOINTMENT,
+        donorId: matchingDonor.id,
+        bloodRequestId: record.bloodRequestId,
+        appointmentId: record.id,
+        relatedEntityType: 'Appointment',
+        relatedEntityId: record.id,
+        eventKey: `appt-member-created:${record.id}`,
+      });
+    }
+
     return {
       id: record.id,
       donorId: record.donorId,
@@ -387,7 +420,42 @@ export class AppointmentsService {
         ...(dto.bloodRequestId !== undefined ? { bloodRequestId: dto.bloodRequestId || null } : {}),
         ...(dto.notes !== undefined ? { notes: dto.notes?.trim() || null } : {}),
       },
+      include: { donor: { select: { userId: true } } },
     });
+
+    const newStatusLabel = fromPrismaAppointmentStatus(updated.status);
+    const dateLabel = updated.appointmentDate.toISOString().split('T')[0];
+
+    if (updated.donor?.userId) {
+      await notificationsService.notifyMemberUser({
+        userId: updated.donor.userId,
+        title: `Appointment Updated (${newStatusLabel})`,
+        message: `Your donation appointment at ${updated.location} is now ${newStatusLabel} for ${dateLabel} (${updated.appointmentTime}).`,
+        category: NotificationCategory.APPOINTMENT_UPDATE,
+        type: NotificationType.APPOINTMENT,
+        donorId: updated.donorId,
+        bloodRequestId: updated.bloodRequestId,
+        appointmentId: updated.id,
+        relatedEntityType: 'Appointment',
+        relatedEntityId: updated.id,
+        eventKey: `appt-updated:${updated.id}:${updated.updatedAt.toISOString()}`,
+      });
+    }
+
+    if (newStatusLabel === 'Cancelled' || newStatusLabel === 'NoShow') {
+      await notificationsService.notifyAdminsOperational({
+        title: `Appointment ${newStatusLabel}`,
+        message: `${updated.donorName} appointment on ${dateLabel} (${updated.appointmentTime}) marked ${newStatusLabel}.`,
+        category: NotificationCategory.APPOINTMENT_UPDATE,
+        type: NotificationType.APPOINTMENT,
+        donorId: updated.donorId,
+        bloodRequestId: updated.bloodRequestId,
+        appointmentId: updated.id,
+        relatedEntityType: 'Appointment',
+        relatedEntityId: updated.id,
+        eventKey: `appt-admin-status:${updated.id}:${newStatusLabel}`,
+      });
+    }
 
     return {
       id: updated.id,
@@ -441,6 +509,43 @@ export class AppointmentsService {
         status: toPrismaAppointmentStatus(status),
       },
     });
+
+    const newStatusLabel = fromPrismaAppointmentStatus(updated.status);
+    const dateLabel = updated.appointmentDate.toISOString().split('T')[0];
+
+    if (existing.donor?.userId && updated.status !== existing.status) {
+      await notificationsService.notifyMemberUser({
+        userId: existing.donor.userId,
+        title: `Appointment ${newStatusLabel}`,
+        message: `Your donation appointment at ${updated.location} on ${dateLabel} (${updated.appointmentTime}) is now ${newStatusLabel}.`,
+        category: NotificationCategory.APPOINTMENT_UPDATE,
+        type: NotificationType.APPOINTMENT,
+        donorId: updated.donorId,
+        bloodRequestId: updated.bloodRequestId,
+        appointmentId: updated.id,
+        relatedEntityType: 'Appointment',
+        relatedEntityId: updated.id,
+        eventKey: `appt-status-member:${updated.id}:${newStatusLabel}`,
+      });
+    }
+
+    if (
+      updated.status !== existing.status &&
+      (newStatusLabel === 'Cancelled' || newStatusLabel === 'NoShow' || newStatusLabel === 'Confirmed')
+    ) {
+      await notificationsService.notifyAdminsOperational({
+        title: `Appointment ${newStatusLabel}`,
+        message: `${updated.donorName} appointment at ${updated.location} on ${dateLabel} marked ${newStatusLabel}.`,
+        category: NotificationCategory.APPOINTMENT_UPDATE,
+        type: NotificationType.APPOINTMENT,
+        donorId: updated.donorId,
+        bloodRequestId: updated.bloodRequestId,
+        appointmentId: updated.id,
+        relatedEntityType: 'Appointment',
+        relatedEntityId: updated.id,
+        eventKey: `appt-status-admin:${updated.id}:${newStatusLabel}`,
+      });
+    }
 
     return {
       id: updated.id,

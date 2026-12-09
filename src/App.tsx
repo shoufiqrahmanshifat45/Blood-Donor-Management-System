@@ -29,6 +29,7 @@ import { MemberRequests } from './pages/member/MemberRequests';
 import { MemberProfile } from './pages/member/MemberProfile';
 import { MemberDonationHistory } from './pages/member/MemberDonationHistory';
 import { MemberAppointments } from './pages/member/MemberAppointments';
+import { MemberNotifications } from './pages/member/MemberNotifications';
 
 // Admin Management Dashboard
 import { AdminDashboard } from './pages/admin/AdminDashboard';
@@ -67,6 +68,7 @@ export const App: React.FC = () => {
               >
                 <Route index element={<Navigate to="/member/dashboard" replace />} />
                 <Route path="dashboard" element={<MemberOverview />} />
+                <Route path="notifications" element={<MemberNotifications />} />
                 <Route path="donors" element={<PublicFindDonors />} />
                 <Route path="requests" element={<MemberRequests />} />
                 <Route path="profile" element={<MemberProfile />} />

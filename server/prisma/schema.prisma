@@ -84,6 +84,25 @@ enum NotificationType {
   REQUEST_MESSAGE
 }
 
+enum NotificationAudience {
+  ADMIN
+  MEMBER
+  ALL_MEMBERS
+}
+
+enum NotificationCategory {
+  DONOR_REGISTRATION
+  BLOOD_REQUEST
+  EMERGENCY_ALERT
+  REQUEST_UPDATE
+  DONOR_OPPORTUNITY
+  DONOR_AVAILABILITY
+  APPOINTMENT_UPDATE
+  DONATION_UPDATE
+  ADMIN_MESSAGE
+  SYSTEM_ANNOUNCEMENT
+}
+
 enum VerificationPurpose {
   ADMIN_LOGIN
   PASSWORD_RESET
@@ -215,6 +234,7 @@ model User {
   donorProfile            Donor?
   bloodRequests           BloodRequest[]          @relation("UserBloodRequests")
   notifications           Notification[]
+  notificationReadStates  NotificationReadState[]
   verifiedDonations       BloodDonation[]         @relation("VerifiedDonations")
   verificationChallenges  VerificationChallenge[]
   createdAt               DateTime                @default(now())
@@ -384,31 +404,58 @@ model Appointment {
   @@map("appointments")
 }
 
-/// System, emergency, and reminder notifications
+/// System, emergency, operational, and targeted member notifications
 model Notification {
-  id                String           @id @default(uuid())
+  id                String                  @id @default(uuid())
   userId            String?
-  user              User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User?                   @relation(fields: [userId], references: [id], onDelete: Cascade)
   senderId          String?
   donorId           String?
   bloodRequestId    String?
-  channel           String           @default("IN_APP")
-  deliveryStatus    String           @default("STORED")
+  appointmentId     String?
+  audience          NotificationAudience    @default(MEMBER)
+  category          NotificationCategory    @default(SYSTEM_ANNOUNCEMENT)
+  targetRole        Role?
+  channel           String                  @default("IN_APP")
+  deliveryStatus    String                  @default("STORED")
   recipientLabel    String?
   title             String
   message           String
-  type              NotificationType @default(INFO)
-  isRead            Boolean          @default(false)
+  type              NotificationType        @default(INFO)
+  isRead            Boolean                 @default(false)
+  readAt            DateTime?
+  eventKey          String?
+  metadata          Json?
   relatedEntityId   String?
-  relatedEntityType String?          // e.g. "BloodRequest", "Appointment", "Donor"
-  createdAt         DateTime         @default(now())
+  relatedEntityType String?                 // e.g. "BloodRequest", "Appointment", "Donor", "SystemAnnouncement"
+  readStates        NotificationReadState[]
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @default(now()) @updatedAt
 
+  @@unique([userId, eventKey])
   @@index([userId])
   @@index([donorId])
   @@index([bloodRequestId])
+  @@index([appointmentId])
+  @@index([audience, createdAt])
+  @@index([category])
   @@index([isRead])
   @@index([createdAt])
   @@map("notifications")
+}
+
+/// Per-user read tracking for broadcast announcements (audience = ALL_MEMBERS)
+model NotificationReadState {
+  id             String       @id @default(uuid())
+  notificationId String
+  notification   Notification @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  readAt         DateTime     @default(now())
+
+  @@unique([notificationId, userId])
+  @@index([userId])
+  @@map("notification_read_states")
 }
 
 /// Dashboard aggregated KPI metrics

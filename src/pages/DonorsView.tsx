@@ -18,12 +18,14 @@ import {
   Edit3,
   Trash2,
   MessageSquare,
+  Megaphone,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { DetailedDonor, BANGLADESH_DISTRICTS } from '../data/mockData';
 import { DonorProfileModal } from './DonorProfileModal';
 import { DonorRegistrationModal } from './DonorRegistrationModal';
 import { useNotification } from '../context/NotificationContext';
+import { NotificationItem } from '../types/api';
 
 interface DonorsViewProps {
   onBookAppointment?: (donor: DetailedDonor) => void;
@@ -66,6 +68,16 @@ export const DonorsView: React.FC<DonorsViewProps> = ({
   const [messageBody, setMessageBody] = useState('');
   const [messageChannel, setMessageChannel] = useState<'IN_APP' | 'EMAIL'>('IN_APP');
   const [isSendingMsg, setIsSendingMsg] = useState(false);
+
+  // Targeted Announcement & Outbound Message History Modal
+  const [isCommsOpen, setIsCommsOpen] = useState(false);
+  const [commsTab, setCommsTab] = useState<'compose' | 'history'>('compose');
+  const [commsMode, setCommsMode] = useState<'ELIGIBLE_DONOR_GROUP' | 'ALL_MEMBERS'>('ELIGIBLE_DONOR_GROUP');
+  const [commsBloodGroup, setCommsBloodGroup] = useState('ALL');
+  const [commsDistrict, setCommsDistrict] = useState('ALL');
+  const [commsTitle, setCommsTitle] = useState('');
+  const [commsBody, setCommsBody] = useState('');
+  const [msgHistory, setMsgHistory] = useState<NotificationItem[]>([]);
 
   const bloodGroups = ['ALL', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
@@ -196,6 +208,17 @@ export const DonorsView: React.FC<DonorsViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            onClick={async () => {
+              setIsCommsOpen(true);
+              const hist = await api.getNotificationMessageHistory().catch(() => ({ notifications: [], unreadCount: 0 }));
+              setMsgHistory(hist.notifications);
+            }}
+            className="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60 hover:bg-indigo-100 transition-colors"
+          >
+            <Megaphone className="w-4 h-4" />
+            <span>Announcements & History</span>
+          </button>
           <button
             onClick={() => setIsRegisterOpen(true)}
             className="custom-accent-btn inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold bg-[#ef4444] text-white shadow-md shadow-red-500/25 hover:bg-red-600 transition-colors"
@@ -640,6 +663,181 @@ export const DonorsView: React.FC<DonorsViewProps> = ({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Announcements & Separate Communication History Modal */}
+      {isCommsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+          <div className="bg-white dark:bg-[#0f172a] rounded-2xl border border-slate-100 dark:border-slate-800 shadow-2xl w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Donor Announcements & Message History
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Send targeted donor alerts or view private member communication logs (kept separate from Admin operational bell).
+                </p>
+              </div>
+              <button
+                onClick={() => setIsCommsOpen(false)}
+                className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="px-5 pt-3 flex gap-2 border-b border-slate-100 dark:border-slate-800 text-xs font-semibold">
+              <button
+                onClick={() => setCommsTab('compose')}
+                className={`pb-2.5 px-2 border-b-2 transition-colors ${
+                  commsTab === 'compose'
+                    ? 'border-red-600 text-red-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Compose Broadcast / Target Group
+              </button>
+              <button
+                onClick={async () => {
+                  setCommsTab('history');
+                  const hist = await api.getNotificationMessageHistory().catch(() => ({ notifications: [], unreadCount: 0 }));
+                  setMsgHistory(hist.notifications);
+                }}
+                className={`pb-2.5 px-2 border-b-2 transition-colors ${
+                  commsTab === 'history'
+                    ? 'border-red-600 text-red-600'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Communication History ({msgHistory.length})
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 text-xs">
+              {commsTab === 'compose' ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setIsSendingMsg(true);
+                    try {
+                      const res = await api.sendMemberOrAnnouncement({
+                        mode: commsMode,
+                        bloodGroup: commsMode === 'ELIGIBLE_DONOR_GROUP' ? commsBloodGroup : undefined,
+                        district: commsMode === 'ELIGIBLE_DONOR_GROUP' ? commsDistrict : undefined,
+                        title: commsTitle.trim(),
+                        message: commsBody.trim(),
+                      });
+                      success('Announcement Sent', res.message);
+                      setCommsTitle('');
+                      setCommsBody('');
+                      const hist = await api.getNotificationMessageHistory().catch(() => ({ notifications: [], unreadCount: 0 }));
+                      setMsgHistory(hist.notifications);
+                    } catch (err: any) {
+                      error('Send Failed', err?.message || 'Unable to dispatch announcement.');
+                    } finally {
+                      setIsSendingMsg(false);
+                    }
+                  }}
+                  className="space-y-3"
+                >
+                  <div>
+                    <label className="block font-semibold mb-1">Target Audience</label>
+                    <select
+                      value={commsMode}
+                      onChange={(e) => setCommsMode(e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                    >
+                      <option value="ELIGIBLE_DONOR_GROUP">Eligible Donors by Blood Group & District</option>
+                      <option value="ALL_MEMBERS">All Active Website Members (Admin Announcement)</option>
+                    </select>
+                  </div>
+
+                  {commsMode === 'ELIGIBLE_DONOR_GROUP' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block font-semibold mb-1">Blood Group</label>
+                        <select
+                          value={commsBloodGroup}
+                          onChange={(e) => setCommsBloodGroup(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                        >
+                          <option value="ALL">All Blood Groups</option>
+                          {['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map((bg) => (
+                            <option key={bg} value={bg}>{bg}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold mb-1">District</label>
+                        <select
+                          value={commsDistrict}
+                          onChange={(e) => setCommsDistrict(e.target.value)}
+                          className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                        >
+                          <option value="ALL">All Districts</option>
+                          {BANGLADESH_DISTRICTS.map((dist) => (
+                            <option key={dist} value={dist}>{dist}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="block font-semibold mb-1">Title</label>
+                    <input
+                      type="text"
+                      required
+                      value={commsTitle}
+                      onChange={(e) => setCommsTitle(e.target.value)}
+                      placeholder="e.g. Dhaka Voluntary Blood Donation Camp Notice"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1">Message</label>
+                    <textarea
+                      rows={4}
+                      required
+                      value={commsBody}
+                      onChange={(e) => setCommsBody(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-200 dark:border-slate-700 resize-none"
+                    />
+                  </div>
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="submit"
+                      disabled={isSendingMsg}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold disabled:opacity-60"
+                    >
+                      {isSendingMsg ? 'Dispatching...' : 'Send Targeted Notification'}
+                    </button>
+                  </div>
+                </form>
+              ) : msgHistory.length === 0 ? (
+                <p className="text-center text-slate-400 py-8">No outbound member communications recorded yet.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {msgHistory.map((m) => (
+                    <div key={m.id} className="p-3 rounded-xl bg-slate-50 dark:bg-[#131d33] border border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-800 dark:text-white">{m.title}</span>
+                        <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-400">
+                          {m.deliveryStatus} {m.isRead ? '· Read' : '· Unread'}
+                        </span>
+                      </div>
+                      <p className="text-slate-600 dark:text-slate-300 mt-1">{m.message}</p>
+                      <div className="flex items-center justify-between text-[10.5px] text-slate-400 mt-1.5">
+                        <span>To: {m.recipientLabel || 'Member'}</span>
+                        <span>{new Date(m.createdAt).toLocaleString()}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

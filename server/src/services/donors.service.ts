@@ -1,4 +1,5 @@
-import { Role } from '@prisma/client';
+import { NotificationCategory, NotificationType, Role } from '@prisma/client';
+import { notificationsService } from './notifications.service.js';
 import { prisma, checkDatabaseConnection } from '../db/prisma.js';
 import {
   Donor,
@@ -329,6 +330,34 @@ export class DonorsService {
       },
     });
 
+    const formattedGroup = fromPrismaBloodGroup(created.bloodGroup);
+    // Notify Admins operationally about new donor registration
+    await notificationsService.notifyAdminsOperational({
+      title: `New Donor Registered (${formattedGroup})`,
+      message: `${created.name} (${formattedGroup}) registered from ${created.district}, ${created.thana}.`,
+      category: NotificationCategory.DONOR_REGISTRATION,
+      type: NotificationType.INFO,
+      donorId: created.id,
+      relatedEntityType: 'Donor',
+      relatedEntityId: created.id,
+      eventKey: `donor-registered:${created.id}`,
+    });
+
+    // Welcome notification in Member Portal if linked to a user account
+    if (created.userId) {
+      await notificationsService.notifyMemberUser({
+        userId: created.userId,
+        title: `Welcome as a Verified ${formattedGroup} Donor`,
+        message: `Your donor profile in ${created.district}, ${created.thana} is now active. You will receive targeted alerts when nearby patients need compatible blood.`,
+        category: NotificationCategory.SYSTEM_ANNOUNCEMENT,
+        type: NotificationType.INFO,
+        donorId: created.id,
+        relatedEntityType: 'Donor',
+        relatedEntityId: created.id,
+        eventKey: `donor-welcome:${created.id}`,
+      });
+    }
+
     return {
       id: created.id,
       name: created.name,
@@ -401,6 +430,22 @@ export class DonorsService {
       data: updatePayload,
     });
 
+    if (
+      (data.isAvailable !== undefined && data.isAvailable !== existing.isAvailable) ||
+      (data.status !== undefined && updated.status !== existing.status)
+    ) {
+      await notificationsService.notifyAdminsOperational({
+        title: `Donor Availability / Status Changed`,
+        message: `${updated.name} (${fromPrismaBloodGroup(updated.bloodGroup)}) is now ${updated.isAvailable ? 'Available' : 'Unavailable'} · Status: ${fromPrismaDonorStatus(updated.status)}.`,
+        category: NotificationCategory.DONOR_AVAILABILITY,
+        type: NotificationType.INFO,
+        donorId: updated.id,
+        relatedEntityType: 'Donor',
+        relatedEntityId: updated.id,
+        eventKey: `donor-status:${updated.id}:${updated.updatedAt.toISOString()}`,
+      });
+    }
+
     return {
       id: updated.id,
       name: updated.name,
@@ -445,6 +490,19 @@ export class DonorsService {
         ...(data.readyForEmergency !== undefined ? { readyForEmergency: data.readyForEmergency } : {}),
       },
     });
+
+    if (data.isAvailable !== undefined && data.isAvailable !== existing.isAvailable) {
+      await notificationsService.notifyAdminsOperational({
+        title: `Donor Availability Updated`,
+        message: `${updated.name} (${fromPrismaBloodGroup(updated.bloodGroup)}) marked ${updated.isAvailable ? 'Available for donation' : 'Temporarily Unavailable'}.`,
+        category: NotificationCategory.DONOR_AVAILABILITY,
+        type: NotificationType.INFO,
+        donorId: updated.id,
+        relatedEntityType: 'Donor',
+        relatedEntityId: updated.id,
+        eventKey: `donor-avail:${updated.id}:${updated.updatedAt.toISOString()}`,
+      });
+    }
 
     return {
       id: updated.id,

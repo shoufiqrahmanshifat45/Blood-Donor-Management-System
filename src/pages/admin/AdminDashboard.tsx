@@ -411,6 +411,7 @@ export const AdminDashboard: React.FC = () => {
             }
           }}
           onProfileClick={() => setIsAuthModalOpen(true)}
+          onNavigateTab={(tab) => navigateToTab(tab)}
         />
 
         {/* Page Container */}

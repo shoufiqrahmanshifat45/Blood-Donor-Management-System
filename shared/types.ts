@@ -301,12 +301,30 @@ export interface UpdateDonationDto {
   notes?: string | null;
 }
 
+export type NotificationAudience = 'ADMIN' | 'MEMBER' | 'ALL_MEMBERS';
+
+export type NotificationCategory =
+  | 'DONOR_REGISTRATION'
+  | 'BLOOD_REQUEST'
+  | 'EMERGENCY_ALERT'
+  | 'REQUEST_UPDATE'
+  | 'DONOR_OPPORTUNITY'
+  | 'DONOR_AVAILABILITY'
+  | 'APPOINTMENT_UPDATE'
+  | 'DONATION_UPDATE'
+  | 'ADMIN_MESSAGE'
+  | 'SYSTEM_ANNOUNCEMENT';
+
 export interface NotificationItem {
   id: string;
   userId?: string | null;
   senderId?: string | null;
   donorId?: string | null;
   bloodRequestId?: string | null;
+  appointmentId?: string | null;
+  audience: NotificationAudience;
+  category: NotificationCategory;
+  targetRole?: string | null;
   channel: string;
   deliveryStatus: string;
   recipientLabel?: string | null;
@@ -314,9 +332,12 @@ export interface NotificationItem {
   message: string;
   type: string;
   isRead: boolean;
+  readAt?: string | null;
+  metadata?: Record<string, any> | null;
   relatedEntityId?: string | null;
   relatedEntityType?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export type ReportType =

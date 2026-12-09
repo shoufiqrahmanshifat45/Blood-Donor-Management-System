@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Link, useLocation, useNavigate, Outlet } from 'react-router-dom';
 import {
   Droplet,
@@ -8,10 +8,12 @@ import {
   User,
   History,
   Calendar,
+  Bell,
+  Clock,
+  CheckCheck,
   LogOut,
   Menu,
   X,
-  HeartHandshake,
   ShieldCheck,
   ShieldAlert,
   Moon,
@@ -21,6 +23,8 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useTheme } from '../../context/ThemeContext';
 import { RealTimeClock } from '../common/RealTimeClock';
+import { api } from '../../services/api';
+import { NotificationItem } from '../../types/api';
 
 export const MemberLayout: React.FC = () => {
   const { user, logout, isStaffOrAdmin } = useAuth();
@@ -30,8 +34,51 @@ export const MemberLayout: React.FC = () => {
   const navigate = useNavigate();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [recentNotifs, setRecentNotifs] = useState<NotificationItem[]>([]);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const res = await api.getMemberNotifications();
+      setUnreadCount(res.unreadCount);
+      setRecentNotifs(res.notifications.slice(0, 6));
+    } catch {
+      // Keep UI quiet on background poll error
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshNotifications();
+    const timer = window.setInterval(refreshNotifications, 30000);
+    const onCustomUpdate = () => refreshNotifications();
+    const onFocus = () => refreshNotifications();
+    window.addEventListener('redpulse:notifications-updated', onCustomUpdate);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('redpulse:notifications-updated', onCustomUpdate);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [refreshNotifications]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
+        setNotifOpen(false);
+      }
+    };
+    if (notifOpen) {
+      document.addEventListener('mousedown', handleOutside);
+      refreshNotifications();
+    }
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [notifOpen, refreshNotifications]);
+
   const navItems = [
     { label: 'Overview', path: '/member/dashboard', icon: LayoutDashboard },
+    { label: 'Notifications', path: '/member/notifications', icon: Bell, badge: unreadCount },
     { label: 'Find Donors', path: '/member/donors', icon: Search },
     { label: 'Blood Requests', path: '/member/requests', icon: AlertCircle },
     { label: 'My Profile & Donor Status', path: '/member/profile', icon: User },
@@ -114,6 +161,101 @@ export const MemberLayout: React.FC = () => {
                 {isDarkMode ? <Sun className="w-4 h-4 text-amber-400" /> : <Moon className="w-4 h-4" />}
               </button>
 
+              {/* Member Portal Notification Bell */}
+              <div className="relative" ref={notifRef}>
+                <button
+                  onClick={() => setNotifOpen(!notifOpen)}
+                  className="relative p-2 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+                  aria-label="Member Notifications"
+                  title={`Notifications (${unreadCount} unread)`}
+                >
+                  <Bell className="w-4.5 h-4.5" />
+                  {unreadCount > 0 && (
+                    <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 bg-[#ef4444] text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white dark:border-[#0b1324]">
+                      {unreadCount > 99 ? '99+' : unreadCount}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white dark:bg-[#0f172a] rounded-2xl shadow-xl border border-slate-200 dark:border-slate-800 p-3 z-50">
+                    <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100 dark:border-slate-800">
+                      <div className="flex items-center gap-2">
+                        <h4 className="font-bold text-xs text-slate-900 dark:text-white">Member Notifications</h4>
+                        <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-red-100 text-red-600 dark:bg-red-950/60 dark:text-red-400">
+                          {unreadCount} Unread
+                        </span>
+                      </div>
+                      {unreadCount > 0 && (
+                        <button
+                          onClick={async () => {
+                            await api.markAllNotificationsRead('member').catch(() => {});
+                            refreshNotifications();
+                          }}
+                          className="inline-flex items-center gap-1 text-[10.5px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                        >
+                          <CheckCheck className="w-3 h-3" /> Mark all
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5 max-h-72 overflow-y-auto">
+                      {recentNotifs.length === 0 ? (
+                        <p className="text-center text-xs text-slate-400 py-6">
+                          No notifications yet.
+                        </p>
+                      ) : (
+                        recentNotifs.map((n) => (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={async () => {
+                              if (!n.isRead) {
+                                await api.markNotificationRead(n.id).catch(() => {});
+                                refreshNotifications();
+                              }
+                              setNotifOpen(false);
+                              navigate('/member/notifications');
+                            }}
+                            className={`w-full text-left p-2.5 rounded-xl flex items-start gap-2.5 transition-colors ${
+                              n.isRead
+                                ? 'bg-slate-50/50 dark:bg-[#131d33]/50 opacity-75'
+                                : 'bg-slate-50 dark:bg-[#131d33] hover:bg-slate-100 dark:hover:bg-[#182542]'
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 mt-1.5 rounded-full shrink-0 ${
+                                n.isRead ? 'bg-slate-300 dark:bg-slate-700' : 'bg-[#ef4444]'
+                              }`}
+                            />
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 truncate">
+                                {n.title}
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 mt-0.5">
+                                {n.message}
+                              </p>
+                              <span className="inline-flex items-center gap-1 text-[10px] text-slate-400 mt-1">
+                                <Clock className="w-2.5 h-2.5" />
+                                {new Date(n.createdAt).toLocaleString()}
+                              </span>
+                            </div>
+                          </button>
+                        ))
+                      )}
+                    </div>
+
+                    <Link
+                      to="/member/notifications"
+                      onClick={() => setNotifOpen(false)}
+                      className="mt-2 block text-center py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors"
+                    >
+                      Open Notification Center
+                    </Link>
+                  </div>
+                )}
+              </div>
+
               <div className="h-5 w-px bg-slate-200 dark:bg-slate-800" />
 
               {/* User Pill */}
@@ -184,7 +326,12 @@ export const MemberLayout: React.FC = () => {
                   }`}
                 >
                   <item.icon className={`w-4 h-4 ${active ? 'text-red-600 dark:text-red-400' : 'text-slate-400'}`} />
-                  {item.label}
+                  <span className="flex-1 truncate">{item.label}</span>
+                  {item.badge && item.badge > 0 ? (
+                    <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-red-600 text-white">
+                      {item.badge > 99 ? '99+' : item.badge}
+                    </span>
+                  ) : null}
                 </Link>
               );
             })}

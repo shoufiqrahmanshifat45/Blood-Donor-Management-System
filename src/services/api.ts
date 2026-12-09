@@ -554,30 +554,104 @@ export const api = {
    * Real notifications & Admin communication APIs
    */
   async getNotifications(filters?: {
+    scope?: 'admin' | 'member';
+    category?: string;
+    status?: 'all' | 'unread' | 'read';
     donorId?: string;
     bloodRequestId?: string;
   }): Promise<{ notifications: NotificationItem[]; unreadCount: number }> {
-    try {
-      const params = new URLSearchParams();
-      if (filters?.donorId) params.append('donorId', filters.donorId);
-      if (filters?.bloodRequestId) params.append('bloodRequestId', filters.bloodRequestId);
-      const qs = params.toString();
-      const res = await requestFull<NotificationItem[]>(`/notifications${qs ? `?${qs}` : ''}`);
-      return {
-        notifications: Array.isArray(res.data) ? res.data : [],
-        unreadCount: (res.meta as any)?.unreadCount ?? 0,
-      };
-    } catch {
-      return { notifications: [], unreadCount: 0 };
-    }
+    const params = new URLSearchParams();
+    if (filters?.scope) params.append('scope', filters.scope);
+    if (filters?.category && filters.category !== 'ALL') params.append('category', filters.category);
+    if (filters?.status) params.append('status', filters.status);
+    if (filters?.donorId) params.append('donorId', filters.donorId);
+    if (filters?.bloodRequestId) params.append('bloodRequestId', filters.bloodRequestId);
+    const qs = params.toString();
+    const res = await requestFull<NotificationItem[]>(`/notifications${qs ? `?${qs}` : ''}`);
+    return {
+      notifications: Array.isArray(res.data) ? res.data : [],
+      unreadCount: (res.meta as any)?.unreadCount ?? 0,
+    };
+  },
+
+  async getMemberNotifications(filters?: {
+    category?: string;
+    status?: 'all' | 'unread' | 'read';
+  }): Promise<{ notifications: NotificationItem[]; unreadCount: number }> {
+    const params = new URLSearchParams();
+    if (filters?.category && filters.category !== 'ALL') params.append('category', filters.category);
+    if (filters?.status) params.append('status', filters.status);
+    const qs = params.toString();
+    const res = await requestFull<NotificationItem[]>(`/notifications/member${qs ? `?${qs}` : ''}`);
+    return {
+      notifications: Array.isArray(res.data) ? res.data : [],
+      unreadCount: (res.meta as any)?.unreadCount ?? 0,
+    };
+  },
+
+  async getAdminNotifications(filters?: {
+    category?: string;
+    status?: 'all' | 'unread' | 'read';
+  }): Promise<{ notifications: NotificationItem[]; unreadCount: number }> {
+    const params = new URLSearchParams();
+    if (filters?.category && filters.category !== 'ALL') params.append('category', filters.category);
+    if (filters?.status) params.append('status', filters.status);
+    const qs = params.toString();
+    const res = await requestFull<NotificationItem[]>(`/notifications/admin${qs ? `?${qs}` : ''}`);
+    return {
+      notifications: Array.isArray(res.data) ? res.data : [],
+      unreadCount: (res.meta as any)?.unreadCount ?? 0,
+    };
+  },
+
+  async getNotificationMessageHistory(filters?: {
+    donorId?: string;
+    bloodRequestId?: string;
+  }): Promise<{ notifications: NotificationItem[]; unreadCount: number }> {
+    const params = new URLSearchParams();
+    if (filters?.donorId) params.append('donorId', filters.donorId);
+    if (filters?.bloodRequestId) params.append('bloodRequestId', filters.bloodRequestId);
+    const qs = params.toString();
+    const res = await requestFull<NotificationItem[]>(`/notifications/messages/history${qs ? `?${qs}` : ''}`);
+    return {
+      notifications: Array.isArray(res.data) ? res.data : [],
+      unreadCount: (res.meta as any)?.unreadCount ?? 0,
+    };
+  },
+
+  async getUnreadNotificationCounts(): Promise<{ memberUnreadCount: number; adminUnreadCount: number }> {
+    return await request<{ memberUnreadCount: number; adminUnreadCount: number }>('/notifications/unread-count');
   },
 
   async markNotificationRead(id: string): Promise<void> {
     await request(`/notifications/${id}/read`, { method: 'PATCH' });
   },
 
-  async markAllNotificationsRead(): Promise<void> {
-    await request('/notifications/mark-all-read', { method: 'POST' });
+  async markAllNotificationsRead(scope?: 'admin' | 'member'): Promise<void> {
+    const qs = scope ? `?scope=${scope}` : '';
+    await request(`/notifications/mark-all-read${qs}`, { method: 'POST' });
+  },
+
+  async sendMemberOrAnnouncement(payload: {
+    mode: 'DIRECT_MEMBER' | 'ELIGIBLE_DONOR_GROUP' | 'ALL_MEMBERS';
+    recipientUserId?: string;
+    bloodGroup?: string;
+    district?: string;
+    bloodRequestId?: string;
+    appointmentId?: string;
+    title: string;
+    message: string;
+    category?: 'ADMIN_MESSAGE' | 'SYSTEM_ANNOUNCEMENT';
+  }): Promise<{ notifications: NotificationItem[]; message: string; count: number }> {
+    const res = await requestFull<NotificationItem[]>('/notifications/send-member', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      notifications: Array.isArray(res.data) ? res.data : [],
+      count: (res.meta as any)?.count ?? 0,
+      message: res.message || 'Message recorded.',
+    };
   },
 
   async sendDonorMessage(payload: {

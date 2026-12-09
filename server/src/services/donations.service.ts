@@ -1,4 +1,14 @@
-import { AppointmentStatus, DonationStatus, RequestUrgency, Role, StockStatus } from '@prisma/client';
+import {
+  AppointmentStatus,
+  DonationStatus,
+  NotificationAudience,
+  NotificationCategory,
+  NotificationType,
+  RequestUrgency,
+  Role,
+  StockStatus,
+} from '@prisma/client';
+import { notificationsService } from './notifications.service.js';
 import { prisma, checkDatabaseConnection } from '../db/prisma.js';
 import {
   toPrismaBloodGroup,
@@ -303,19 +313,22 @@ export class DonationsService {
           });
         }
 
-        // 6. Notify donor if registered user account exists
+        // 6. Notify donor if registered user account exists (Member Portal feed only)
         if (donor.userId) {
           await tx.notification.create({
             data: {
               userId: donor.userId,
               donorId: donor.id,
               senderId: currentUser.id,
+              audience: NotificationAudience.MEMBER,
+              category: NotificationCategory.DONATION_UPDATE,
               recipientLabel: donor.name,
               title: 'Thank You for Your Blood Donation!',
               message: `Your donation of ${units} unit(s) of ${fromPrismaBloodGroup(bloodGroupEnum)} blood at ${data.location} was verified. You saved lives today!`,
-              type: 'INFO',
+              type: NotificationType.INFO,
               relatedEntityId: record.id,
               relatedEntityType: 'BloodDonation',
+              eventKey: `donation-verified:${record.id}`,
             },
           });
         }
@@ -326,6 +339,19 @@ export class DonationsService {
       maxWait: 15000,
       timeout: 30000,
     });
+
+    if (created.status === DonationStatus.PENDING) {
+      await notificationsService.notifyAdminsOperational({
+        title: `Pending Donation Requires Verification`,
+        message: `Donation entry for ${donor.name} (${fromPrismaBloodGroup(bloodGroupEnum)}, ${units} unit(s)) at ${data.location} is pending verification.`,
+        category: NotificationCategory.DONATION_UPDATE,
+        type: NotificationType.INFO,
+        donorId: donor.id,
+        relatedEntityType: 'BloodDonation',
+        relatedEntityId: created.id,
+        eventKey: `donation-pending:${created.id}`,
+      });
+    }
 
     return {
       id: created.id,

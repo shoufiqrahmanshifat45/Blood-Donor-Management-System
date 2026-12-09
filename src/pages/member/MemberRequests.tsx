@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   Plus,
@@ -19,6 +20,8 @@ import { BloodRequestItem, BloodGroup, RequestUrgency } from '../../types/api';
 const BLOOD_GROUPS = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
 
 export const MemberRequests: React.FC = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const highlightedRequestId = searchParams.get('requestId');
   const { user } = useAuth();
   const { success, error } = useNotification();
 
@@ -172,7 +175,11 @@ export const MemberRequests: React.FC = () => {
           requests.map((item) => (
             <div
               key={item.id}
-              className="bg-white dark:bg-[#0f172a] rounded-2xl p-5 border border-slate-200/80 dark:border-slate-800 shadow-xs hover:shadow-md hover:border-red-200 dark:hover:border-red-900/40 transition-all flex flex-col justify-between"
+              className={`bg-white dark:bg-[#0f172a] rounded-2xl p-5 border shadow-xs hover:shadow-md transition-all flex flex-col justify-between ${
+                highlightedRequestId === item.id
+                  ? 'border-red-500 ring-2 ring-red-500/30 dark:border-red-500'
+                  : 'border-slate-200/80 dark:border-slate-800 hover:border-red-200 dark:hover:border-red-900/40'
+              }`}
             >
               <div>
                 <div className="flex items-center justify-between mb-3">

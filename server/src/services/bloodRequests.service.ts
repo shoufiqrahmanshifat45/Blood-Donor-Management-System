@@ -1,4 +1,5 @@
-import { Role } from '@prisma/client';
+import { NotificationCategory, NotificationType, Role } from '@prisma/client';
+import { notificationsService } from './notifications.service.js';
 import { prisma, checkDatabaseConnection } from '../db/prisma.js';
 import {
   CreateBloodRequestDto,
@@ -183,6 +184,42 @@ export class BloodRequestsService {
       },
     });
 
+    const formattedGroup = fromPrismaBloodGroup(record.bloodGroup);
+    const formattedUrgency = fromPrismaUrgency(record.urgency);
+    const isUrgent = formattedUrgency === 'Urgent';
+
+    // 1. Operational Admin Alert
+    await notificationsService.notifyAdminsOperational({
+      title: isUrgent
+        ? `Emergency ${formattedGroup} Blood Request`
+        : `New ${formattedGroup} Blood Request`,
+      message: `${record.units} unit(s) of ${formattedGroup} needed for ${record.patientName} at ${record.hospital} (${formattedUrgency}).`,
+      category: isUrgent ? NotificationCategory.EMERGENCY_ALERT : NotificationCategory.BLOOD_REQUEST,
+      type: isUrgent ? NotificationType.URGENT_REQUEST : NotificationType.INFO,
+      bloodRequestId: record.id,
+      relatedEntityType: 'BloodRequest',
+      relatedEntityId: record.id,
+      eventKey: `blood-req-created:${record.id}`,
+    });
+
+    // 2. Requester Confirmation in Member Portal
+    if (record.requesterId) {
+      await notificationsService.notifyMemberUser({
+        userId: record.requesterId,
+        title: `Blood Request Submitted (${formattedGroup})`,
+        message: `Your request for ${record.units} unit(s) of ${formattedGroup} blood at ${record.hospital} has been logged as ${formattedUrgency}.`,
+        category: NotificationCategory.REQUEST_UPDATE,
+        type: NotificationType.INFO,
+        bloodRequestId: record.id,
+        relatedEntityType: 'BloodRequest',
+        relatedEntityId: record.id,
+        eventKey: `req-submitted:${record.id}`,
+      });
+    }
+
+    // 3. Targeted Eligible Compatible Donor Alerts
+    await notificationsService.notifyMatchingDonorsForRequest(record);
+
     return {
       id: record.id,
       patientName: record.patientName,
@@ -247,10 +284,77 @@ export class BloodRequestsService {
       },
       include: {
         assignedDonor: {
-          select: { id: true, name: true, bloodGroup: true, phone: true },
+          select: { id: true, name: true, userId: true, bloodGroup: true, phone: true },
         },
       },
     });
+
+    // Notify Assigned Donor & Requester when a donor assignment changes
+    if (
+      dto.assignedDonorId &&
+      dto.assignedDonorId !== existing.assignedDonorId &&
+      updated.assignedDonor
+    ) {
+      const grp = fromPrismaBloodGroup(updated.bloodGroup);
+      if (updated.assignedDonor.userId) {
+        await notificationsService.notifyMemberUser({
+          userId: updated.assignedDonor.userId,
+          title: `You Have Been Assigned to a ${grp} Blood Request`,
+          message: `Coordinators matched your ${grp} profile with ${updated.patientName} at ${updated.hospital}. Check My Blood Requests for details.`,
+          category: NotificationCategory.DONOR_OPPORTUNITY,
+          type: NotificationType.URGENT_REQUEST,
+          donorId: updated.assignedDonor.id,
+          bloodRequestId: updated.id,
+          relatedEntityType: 'BloodRequest',
+          relatedEntityId: updated.id,
+          eventKey: `req-assigned-donor:${updated.id}:${updated.assignedDonor.id}`,
+        });
+      }
+      if (updated.requesterId) {
+        await notificationsService.notifyMemberUser({
+          userId: updated.requesterId,
+          title: `Donor Assigned to Your ${grp} Request`,
+          message: `A compatible volunteer donor (${updated.assignedDonor.name}) has been assigned for your request at ${updated.hospital}.`,
+          category: NotificationCategory.REQUEST_UPDATE,
+          type: NotificationType.INFO,
+          bloodRequestId: updated.id,
+          relatedEntityType: 'BloodRequest',
+          relatedEntityId: updated.id,
+          eventKey: `req-assigned-req:${updated.id}:${updated.assignedDonor.id}`,
+        });
+      }
+    }
+
+    // Notify requester & Admins if status changed meaningfully
+    if (dto.urgency && updated.urgency !== existing.urgency) {
+      const newStatusLabel = fromPrismaUrgency(updated.urgency);
+      const grp = fromPrismaBloodGroup(updated.bloodGroup);
+      if (updated.requesterId) {
+        await notificationsService.notifyMemberUser({
+          userId: updated.requesterId,
+          title: `Blood Request Status: ${newStatusLabel}`,
+          message: `Your ${grp} blood request for ${updated.patientName} at ${updated.hospital} is now ${newStatusLabel}.`,
+          category: NotificationCategory.REQUEST_UPDATE,
+          type: NotificationType.INFO,
+          bloodRequestId: updated.id,
+          relatedEntityType: 'BloodRequest',
+          relatedEntityId: updated.id,
+          eventKey: `req-status:${updated.id}:${newStatusLabel}`,
+        });
+      }
+      if (newStatusLabel === 'Cancelled' || newStatusLabel === 'Fulfilled') {
+        await notificationsService.notifyAdminsOperational({
+          title: `Blood Request ${newStatusLabel} (${grp})`,
+          message: `Blood request for ${updated.patientName} at ${updated.hospital} was marked ${newStatusLabel}.`,
+          category: NotificationCategory.REQUEST_UPDATE,
+          type: NotificationType.INFO,
+          bloodRequestId: updated.id,
+          relatedEntityType: 'BloodRequest',
+          relatedEntityId: updated.id,
+          eventKey: `req-admin-status:${updated.id}:${newStatusLabel}`,
+        });
+      }
+    }
 
     return {
       id: updated.id,
@@ -302,6 +406,42 @@ export class BloodRequestsService {
         urgency: toPrismaUrgency(status),
       },
     });
+
+    const newStatusLabel = fromPrismaUrgency(updated.urgency);
+    const grp = fromPrismaBloodGroup(updated.bloodGroup);
+
+    if (updated.requesterId && updated.urgency !== existing.urgency) {
+      await notificationsService.notifyMemberUser({
+        userId: updated.requesterId,
+        title: `Blood Request ${newStatusLabel} (${grp})`,
+        message: `Your ${grp} blood request at ${updated.hospital} has been updated to ${newStatusLabel}.`,
+        category: NotificationCategory.REQUEST_UPDATE,
+        type: NotificationType.INFO,
+        bloodRequestId: updated.id,
+        relatedEntityType: 'BloodRequest',
+        relatedEntityId: updated.id,
+        eventKey: `req-status:${updated.id}:${newStatusLabel}`,
+      });
+    }
+
+    if (
+      updated.urgency !== existing.urgency &&
+      (newStatusLabel === 'Cancelled' || newStatusLabel === 'Fulfilled' || newStatusLabel === 'Urgent')
+    ) {
+      await notificationsService.notifyAdminsOperational({
+        title: `Blood Request ${newStatusLabel} (${grp})`,
+        message: `Request for ${updated.patientName} (${grp}) at ${updated.hospital} transitioned to ${newStatusLabel}.`,
+        category:
+          newStatusLabel === 'Urgent'
+            ? NotificationCategory.EMERGENCY_ALERT
+            : NotificationCategory.REQUEST_UPDATE,
+        type: newStatusLabel === 'Urgent' ? NotificationType.URGENT_REQUEST : NotificationType.INFO,
+        bloodRequestId: updated.id,
+        relatedEntityType: 'BloodRequest',
+        relatedEntityId: updated.id,
+        eventKey: `req-admin-status:${updated.id}:${newStatusLabel}`,
+      });
+    }
 
     return {
       id: updated.id,
